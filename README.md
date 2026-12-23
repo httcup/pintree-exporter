@@ -10,8 +10,8 @@
 
 ## 安装
 
-1. 到 [Releases](../../releases) 下载最新的 `pintree-exporter.zip`（或在书签站后台点「下载书签导出插件」直接下载）。
-2. 解压得到一个文件夹（内含 `manifest.json`）。
+1. 下载 `dist/pintree-exporter.zip`（本仓库里的打包文件），或打开书签站后台 <https://xhxh.vip/admin/>，点侧栏底部的「下载书签导出插件」直接下载。
+2. 解压得到一个 `pintree-exporter` 文件夹（内含 `manifest.json`）。
 3. 打开 Chrome 地址栏输入 `chrome://extensions`，打开右上角「开发者模式」。
 4. 点「加载已解压的扩展程序」，选择解压出来的文件夹。
 5. 点浏览器工具栏的拼图图标，把「Pintree 书签导出」固定到工具栏。
