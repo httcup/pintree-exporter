@@ -1,0 +1,611 @@
+/* Pintree 书签导出 v1.0.0
+ * 把 Chrome 书签导出为 Pintree 导航站可用的 JSON：
+ *   [{ type: "folder", title: "...", lock?: "...", children: [ ... ] }]
+ * 支持选择文件夹、重命名任意文件夹、给任意文件夹加 lock。
+ */
+(function () {
+	'use strict';
+
+	var STORE_KEY = 'pintreeExporter';
+	var DEFAULT_ROOT_NAME = '我的收藏';
+	var DEFAULT_LOCK = 'IA==';
+	var EXPORT_FILENAME = 'pintree.json';
+
+	/* ---------- 图标 ---------- */
+	var ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2c.5 0 .97.24 1.26.65L11.3 8H19.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5Z"/></svg>';
+	var ICON_CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+	var ICON_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+	var ICON_LOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+
+	/* ---------- DOM ---------- */
+	var treeEl = document.getElementById('tree');
+	var filterInput = document.getElementById('filterInput');
+	var rootNameInput = document.getElementById('rootNameInput');
+	var rootPanel = document.getElementById('rootPanel');
+	var summaryEl = document.getElementById('summary');
+	var statusEl = document.getElementById('status');
+	var exportBtn = document.getElementById('exportBtn');
+	var copyBtn = document.getElementById('copyBtn');
+	var expandBtn = document.getElementById('expandBtn');
+	var collapseBtn = document.getElementById('collapseBtn');
+
+	/* ---------- 状态 ---------- */
+	var state = {
+		tree: null,          // Chrome 书签根节点（id = '0'）
+		nodes: {},           // id -> 书签节点（仅保留需要的字段）
+		parents: {},         // id -> 父节点 id
+		selected: [],        // 显式勾选的文件夹 id（互不为祖先/后代）
+		opts: {},            // id -> { name?: string, lock?: string } 仅保存与默认不同的项
+		rootName: DEFAULT_ROOT_NAME,
+		expanded: {},        // id -> true
+		editing: null,       // 正在编辑配置的文件夹 id
+		filter: ''
+	};
+	var saveTimer = null;
+
+	/* ---------- 工具 ---------- */
+	function esc(s) {
+		return String(s == null ? '' : s)
+			.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+			.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+	}
+	function trimStr(s) { return (s == null ? '' : String(s)).trim(); }
+	function isFolder(node) { return !!(node && node.children); }
+
+	/* ---------- 建立索引 ---------- */
+	function indexTree(node, parentId) {
+		var slim = {
+			id: String(node.id),
+			parentId: parentId == null ? null : String(parentId),
+			title: node.title || '',
+			url: node.url || '',
+			children: null
+		};
+		state.nodes[slim.id] = slim;
+		if (parentId != null) state.parents[slim.id] = String(parentId);
+		if (node.children) {
+			slim.children = node.children.map(function (c) { return indexTree(c, slim.id); });
+		}
+		return slim;
+	}
+
+	function countLinks(node) {
+		var n = 0;
+		(node.children || []).forEach(function (c) {
+			if (c.url) n += 1;
+			else n += countLinks(c);
+		});
+		return n;
+	}
+	function countFolders(node) {
+		var n = 0;
+		(node.children || []).forEach(function (c) {
+			if (!c.url) n += 1 + countFolders(c);
+		});
+		return n;
+	}
+
+	/* ---------- 选项读写 ---------- */
+	function getOpt(id) {
+		return state.opts[id] || {};
+	}
+	function effectiveTitle(node) {
+		var o = getOpt(node.id);
+		return trimStr(o.name) || node.title || '未命名';
+	}
+	function effectiveLock(node) {
+		var o = getOpt(node.id);
+		return trimStr(o.lock);
+	}
+	function isRenamed(node) {
+		return !!trimStr(getOpt(node.id).name) && trimStr(getOpt(node.id).name) !== (node.title || '');
+	}
+
+	function setOptName(id, value) {
+		var node = state.nodes[id];
+		var v = trimStr(value);
+		if (!v || (node && v === node.title)) {
+			if (state.opts[id]) {
+				delete state.opts[id].name;
+				if (!state.opts[id].lock) delete state.opts[id];
+			}
+		} else {
+			(state.opts[id] = state.opts[id] || {}).name = v;
+		}
+		persist();
+	}
+	function setOptLock(id, value) {
+		var v = trimStr(value);
+		if (!v) {
+			if (state.opts[id]) {
+				delete state.opts[id].lock;
+				if (!state.opts[id].name) delete state.opts[id];
+			}
+		} else {
+			(state.opts[id] = state.opts[id] || {}).lock = v;
+		}
+		persist();
+	}
+
+	/* ---------- 选择逻辑 ---------- */
+	function isSelected(id) {
+		return state.selected.indexOf(id) >= 0;
+	}
+	function hasSelectedAncestor(id) {
+		var p = state.parents[id];
+		while (p && p !== '0') {
+			if (isSelected(p)) return true;
+			p = state.parents[p];
+		}
+		return false;
+	}
+	function collectFolderDescendants(node, out) {
+		(node.children || []).forEach(function (c) {
+			if (isFolder(c)) {
+				out.push(c.id);
+				collectFolderDescendants(c, out);
+			}
+		});
+	}
+	function onToggleCheck(id, checked) {
+		if (checked) {
+			if (!isSelected(id)) state.selected.push(id);
+			var desc = [];
+			collectFolderDescendants(state.nodes[id], desc);
+			desc.forEach(function (d) {
+				var i = state.selected.indexOf(d);
+				if (i >= 0) state.selected.splice(i, 1);
+			});
+		} else {
+			var i = state.selected.indexOf(id);
+			if (i >= 0) state.selected.splice(i, 1);
+		}
+		persist();
+		renderTree();
+		updateSummary();
+	}
+
+	/** 按书签树顺序返回顶层被选中的节点（不含被其他选中节点包含的） */
+	function rootSelections() {
+		var out = [];
+		(function walk(list) {
+			(list || []).forEach(function (n) {
+				if (!isFolder(n)) return;
+				if (isSelected(n.id)) { out.push(n); return; }
+				walk(n.children);
+			});
+		})(state.tree ? state.tree.children : []);
+		return out;
+	}
+
+	/* ---------- 导出数据 ---------- */
+	function folderToNode(folder) {
+		var out = { type: 'folder', title: effectiveTitle(folder) };
+		var lock = effectiveLock(folder);
+		if (lock) out.lock = lock;
+		out.children = (folder.children || []).map(function (c) {
+			if (c.url) {
+				return { type: 'link', title: c.title || c.url, url: c.url };
+			}
+			return folderToNode(c);
+		});
+		return out;
+	}
+
+	function buildData() {
+		var roots = rootSelections();
+		if (!roots.length) return null;
+		if (roots.length === 1) return [folderToNode(roots[0])];
+		var name = trimStr(state.rootName) || DEFAULT_ROOT_NAME;
+		return [{
+			type: 'folder',
+			title: name,
+			children: roots.map(folderToNode)
+		}];
+	}
+
+	function buildJSON() {
+		var data = buildData();
+		return data ? JSON.stringify(data) : null;
+	}
+
+	/* ---------- 持久化 ---------- */
+	function persist() {
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(function () {
+			try {
+				chrome.storage.local.set({
+					[STORE_KEY]: {
+						rootName: state.rootName,
+						selected: state.selected.slice(),
+						opts: state.opts
+					}
+				});
+			} catch (e) { /* 忽略存储失败 */ }
+		}, 150);
+	}
+
+	function restore(saved) {
+		if (!saved || typeof saved !== 'object') return;
+		if (typeof saved.rootName === 'string' && trimStr(saved.rootName)) {
+			state.rootName = saved.rootName;
+		}
+		if (Array.isArray(saved.selected)) {
+			state.selected = saved.selected.map(String).filter(function (id) {
+				return isFolder(state.nodes[id]);
+			});
+			// 清理：若同时存在祖先与后代，只保留祖先
+			state.selected = state.selected.filter(function (id) {
+				var p = state.parents[id];
+				while (p && p !== '0') {
+					if (state.selected.indexOf(p) >= 0) return false;
+					p = state.parents[p];
+				}
+				return true;
+			});
+		}
+		if (saved.opts && typeof saved.opts === 'object') {
+			var clean = {};
+			Object.keys(saved.opts).forEach(function (id) {
+				if (!isFolder(state.nodes[id])) return;
+				var o = saved.opts[id] || {};
+				var item = {};
+				if (trimStr(o.name)) item.name = trimStr(o.name);
+				if (trimStr(o.lock)) item.lock = trimStr(o.lock);
+				if (item.name || item.lock) clean[id] = item;
+			});
+			state.opts = clean;
+		}
+	}
+
+	/* ---------- 渲染 ---------- */
+	function filterSet(query) {
+		var q = trimStr(query).toLowerCase();
+		if (!q) return null;
+		var show = {};
+		(function mark(node) {
+			if (!isFolder(node)) return false;
+			var self = (node.title || '').toLowerCase().indexOf(q) >= 0;
+			var childHit = false;
+			(node.children || []).forEach(function (c) {
+				if (isFolder(c) && mark(c)) childHit = true;
+			});
+			if (self || childHit) { show[node.id] = true; return true; }
+			return false;
+		})(state.tree);
+		return show;
+	}
+
+	function badgesHtml(node) {
+		var parts = [];
+		if (isRenamed(node)) {
+			parts.push('<span class="badge" title="原名：' + esc(node.title) + '">已重命名</span>');
+		}
+		if (effectiveLock(node)) {
+			parts.push('<span class="badge" title="lock: ' + esc(effectiveLock(node)) + '">' + ICON_LOCK + '已加锁</span>');
+		}
+		return parts.join('');
+	}
+
+	function cfgHtml(node) {
+		var opt = getOpt(node.id);
+		var renamed = isRenamed(node);
+		var lockVal = trimStr(opt.lock);
+		var hasLock = !!lockVal;
+		var original = node.title || '';
+		return '' +
+			'<div class="cfg" data-cfg-for="' + esc(node.id) + '">' +
+				'<div class="cfg-row">' +
+					'<span class="cfg-lbl">导出名称</span>' +
+					'<input type="text" class="cfg-name" data-act="cfgName" value="' + esc(renamed ? opt.name : '') + '" placeholder="' + esc('原名：' + original) + '" maxlength="120" autocomplete="off" spellcheck="false" aria-label="导出名称">' +
+				'</div>' +
+				'<div class="cfg-row">' +
+					'<span class="cfg-lbl">加锁</span>' +
+					'<label class="switch"><input type="checkbox" data-act="lockOn"' + (hasLock ? ' checked' : '') + '> 启用 lock</label>' +
+					'<input type="text" class="cfg-lock" data-act="cfgLock" value="' + esc(hasLock ? lockVal : '') + '" placeholder="' + DEFAULT_LOCK + '" maxlength="120" autocomplete="off" spellcheck="false" aria-label="lock 值"' + (hasLock ? '' : ' disabled') + '>' +
+				'</div>' +
+				'<p class="cfg-hint">lock 会原样写入导出的 JSON，用于站点上前台访问密码校验（一般是 Base64，如 <code>IA==</code>）。留空即不加锁。</p>' +
+				'<div class="cfg-actions">' +
+					'<button type="button" data-act="cfgReset">恢复默认</button>' +
+					'<button type="button" class="cfg-done" data-act="cfgDone">完成</button>' +
+				'</div>' +
+			'</div>';
+	}
+
+	function nodeHtml(node, depth, showSet) {
+		if (showSet && !showSet[node.id]) return '';
+		var hasChildFolders = (node.children || []).some(isFolder);
+		var inherited = hasSelectedAncestor(node.id);
+		var explicit = isSelected(node.id);
+		var checked = inherited || explicit;
+		var expanded = showSet ? true : !!state.expanded[node.id];
+		var editing = state.editing === node.id;
+		var title = effectiveTitle(node);
+		var renamedCls = isRenamed(node) ? ' renamed' : '';
+		var rowCls = 'row' + (checked ? ' included' : '') + (editing ? ' is-editing' : '');
+
+		var html = '<div class="' + rowCls + '" data-id="' + esc(node.id) + '" role="treeitem" aria-selected="' + (checked ? 'true' : 'false') + '" aria-expanded="' + (hasChildFolders ? (expanded ? 'true' : 'false') : 'false') + '">';
+		// 展开箭头
+		if (hasChildFolders) {
+			html += '<button type="button" class="twisty' + (expanded ? ' open' : '') + '" data-act="twisty" aria-label="' + (expanded ? '收起' : '展开') + '">' + ICON_CHEV + '</button>';
+		} else {
+			html += '<span class="twisty-sp" aria-hidden="true"></span>';
+		}
+		// 复选框
+		html += '<input type="checkbox" class="row-check" data-act="check"' + (checked ? ' checked' : '') + (inherited ? ' disabled' : '') +
+			' title="' + (inherited ? '已包含在上级选中文件夹中' : '勾选导出此文件夹') + '" aria-label="' + esc('选择文件夹：' + title) + '">';
+		// 文件夹图标 + 名称 + 徽标
+		html += '<span class="row-ico">' + ICON_FOLDER + '</span>';
+		html += '<span class="fname' + renamedCls + '" data-role="fname" title="' + esc(title + (isRenamed(node) ? '（原名：' + node.title + '）' : '')) + '">' + esc(title) + '</span>';
+		html += '<span class="badges" data-role="badges">' + badgesHtml(node) + '</span>';
+		html += '<span class="row-fill"></span>';
+		html += '<span class="row-cnt" title="包含书签数">' + countLinks(node) + '</span>';
+		html += '<button type="button" class="edit-btn" data-act="edit" title="重命名 / 加锁" aria-label="' + esc('重命名或加锁：' + (node.title || '未命名')) + '">' + ICON_EDIT + '</button>';
+		html += '</div>';
+
+		if (editing) html += cfgHtml(node);
+
+		if (hasChildFolders && expanded) {
+			html += '<div class="kids" role="group">';
+			(node.children || []).forEach(function (c) {
+				if (isFolder(c)) html += nodeHtml(c, depth + 1, showSet);
+			});
+			html += '</div>';
+		}
+		return html;
+	}
+
+	function renderTree() {
+		if (!state.tree) {
+			treeEl.innerHTML = '<div class="tree-loading">正在读取书签…</div>';
+			return;
+		}
+		var showSet = filterSet(state.filter);
+		var html = '';
+		(state.tree.children || []).forEach(function (top) {
+			if (isFolder(top)) html += nodeHtml(top, 0, showSet);
+		});
+		if (!html) {
+			html = '<div class="tree-empty">' + (trimStr(state.filter) ? '没有匹配的文件夹' : '还没有书签文件夹') + '</div>';
+		}
+		// 保持滚动位置
+		var sc = treeEl.scrollTop;
+		treeEl.innerHTML = html;
+		treeEl.scrollTop = sc;
+	}
+
+	/** 行内更新（输入名称/锁时不重绘整棵树，避免输入框失焦） */
+	function updateRowDisplay(id) {
+		var node = state.nodes[id];
+		if (!node) return;
+		var row = treeEl.querySelector('.row[data-id="' + id + '"]');
+		if (!row) return;
+		var fname = row.querySelector('[data-role="fname"]');
+		var badges = row.querySelector('[data-role="badges"]');
+		var title = effectiveTitle(node);
+		if (fname) {
+			fname.textContent = title;
+			fname.classList.toggle('renamed', isRenamed(node));
+			fname.title = title + (isRenamed(node) ? '（原名：' + node.title + '）' : '');
+		}
+		if (badges) badges.innerHTML = badgesHtml(node);
+	}
+
+	function updateSummary() {
+		var roots = rootSelections();
+		var selectedNode = state.editing ? state.nodes[state.editing] : null;
+
+		if (!roots.length) {
+			summaryEl.textContent = '请勾选要导出的书签文件夹';
+			summaryEl.className = 'summary';
+			exportBtn.disabled = true;
+			copyBtn.disabled = true;
+			rootPanel.classList.toggle('dim', true);
+			return;
+		}
+
+		var links = 0, folders = 0;
+		roots.forEach(function (r) {
+			links += countLinks(r);
+			folders += 1 + countFolders(r);
+		});
+
+		var json = buildJSON() || '';
+		var bytes = new Blob([json]).size;
+		var sizeText = bytes >= 1024 * 1024
+			? (bytes / 1024 / 1024).toFixed(2) + ' MB'
+			: (bytes / 1024).toFixed(1) + ' KB';
+
+		var multi = roots.length > 1;
+		rootPanel.classList.toggle('dim', !multi);
+		var hint = document.getElementById('rootHint');
+		if (hint) {
+			hint.textContent = multi
+				? '已勾选 ' + roots.length + ' 个文件夹，它们会被包在这个外层文件夹里。'
+				: '只勾选了一个文件夹，该文件夹直接作为顶层（名称可在行内 ✎ 中修改），此处名称不生效。';
+		}
+
+		summaryEl.className = 'summary ready';
+		summaryEl.textContent = '已选 ' + roots.length + ' 个文件夹 · ' + folders + ' 个分类 · ' + links + ' 条书签 · 约 ' + sizeText;
+		exportBtn.disabled = links === 0;
+		copyBtn.disabled = links === 0;
+	}
+
+	function setStatus(msg, isErr) {
+		statusEl.textContent = msg || '';
+		statusEl.className = 'status' + (isErr ? ' err' : '');
+	}
+
+	/* ---------- 交互 ---------- */
+	treeEl.addEventListener('click', function (e) {
+		var t = e.target.closest ? e.target.closest('[data-act]') : null;
+		if (!t || !treeEl.contains(t)) return;
+		var act = t.getAttribute('data-act');
+		if (act === 'cfgName' || act === 'cfgLock') return; // 输入框，交给 input 事件
+		var row = t.closest('.row');
+		var cfg = t.closest('.cfg');
+		var id = row ? row.getAttribute('data-id') : (cfg ? cfg.getAttribute('data-cfg-for') : null);
+		if (!id) return;
+
+		if (act === 'twisty') {
+			state.expanded[id] = !state.expanded[id];
+			renderTree();
+		} else if (act === 'edit') {
+			state.editing = state.editing === id ? null : id;
+			renderTree();
+			var cfgEl = treeEl.querySelector('.cfg[data-cfg-for="' + id + '"]');
+			if (cfgEl) cfgEl.scrollIntoView({ block: 'nearest' });
+			var nameInput = treeEl.querySelector('.cfg[data-cfg-for="' + id + '"] .cfg-name');
+			if (nameInput) nameInput.focus();
+		} else if (act === 'cfgDone') {
+			state.editing = null;
+			renderTree();
+		} else if (act === 'cfgReset') {
+			delete state.opts[id];
+			persist();
+			state.editing = id;
+			renderTree();
+			updateSummary();
+		}
+	});
+
+	treeEl.addEventListener('change', function (e) {
+		var t = e.target;
+		var act = t && t.getAttribute ? t.getAttribute('data-act') : null;
+		if (!act) return;
+		if (act === 'check') {
+			var row = t.closest('.row');
+			if (!row) return;
+			onToggleCheck(row.getAttribute('data-id'), t.checked);
+		} else if (act === 'lockOn') {
+			var cfg = t.closest('.cfg');
+			if (!cfg) return;
+			var id = cfg.getAttribute('data-cfg-for');
+			if (t.checked) {
+				setOptLock(id, getOpt(id).lock || DEFAULT_LOCK);
+			} else {
+				setOptLock(id, '');
+			}
+			state.editing = id;
+			renderTree();
+			updateSummary();
+		}
+	});
+
+	treeEl.addEventListener('input', function (e) {
+		var t = e.target;
+		var act = t && t.getAttribute ? t.getAttribute('data-act') : null;
+		if (!act) return;
+		var cfg = t.closest('.cfg');
+		if (!cfg) return;
+		var id = cfg.getAttribute('data-cfg-for');
+		if (act === 'cfgName') {
+			setOptName(id, t.value);
+			updateRowDisplay(id);
+			updateSummary();
+		} else if (act === 'cfgLock') {
+			setOptLock(id, t.value);
+			updateRowDisplay(id);
+			updateSummary();
+		}
+	});
+
+	filterInput.addEventListener('input', function () {
+		state.filter = filterInput.value;
+		renderTree();
+	});
+
+	rootNameInput.addEventListener('input', function () {
+		state.rootName = rootNameInput.value;
+		persist();
+		updateSummary();
+	});
+
+	expandBtn.addEventListener('click', function () {
+		(function walk(list) {
+			(list || []).forEach(function (n) {
+				if (!isFolder(n)) return;
+				state.expanded[n.id] = true;
+				walk(n.children);
+			});
+		})(state.tree ? state.tree.children : []);
+		renderTree();
+	});
+
+	collapseBtn.addEventListener('click', function () {
+		state.expanded = {};
+		(state.tree ? state.tree.children : []).forEach(function (c) {
+			if (isFolder(c)) state.expanded[c.id] = true; // 顶层三个容器保持展开，避免一片空白
+		});
+		renderTree();
+	});
+
+	exportBtn.addEventListener('click', function () {
+		var json = buildJSON();
+		if (!json) { setStatus('请先勾选要导出的文件夹', true); return; }
+		try {
+			var blob = new Blob([json], { type: 'application/json' });
+			var url = URL.createObjectURL(blob);
+			var sizeKb = (blob.size / 1024).toFixed(1);
+			chrome.downloads.download({
+				url: url,
+				filename: EXPORT_FILENAME,
+				saveAs: false
+			}, function (downloadId) {
+				var err = chrome.runtime && chrome.runtime.lastError;
+				if (err || downloadId == null) {
+					setStatus('导出失败：' + (err ? err.message : '未知错误'), true);
+				} else {
+					setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
+				}
+				setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+			});
+		} catch (e) {
+			setStatus('导出失败：' + (e && e.message ? e.message : e), true);
+		}
+	});
+
+	copyBtn.addEventListener('click', function () {
+		var json = buildJSON();
+		if (!json) return;
+		function done(ok) {
+			if (ok) setStatus('已复制 JSON 到剪贴板（' + (new Blob([json]).size / 1024).toFixed(1) + ' KB）');
+			else setStatus('复制失败，请改用「导出 pintree.json」', true);
+		}
+		try {
+			navigator.clipboard.writeText(json).then(function () { done(true); }, function () { done(false); });
+		} catch (e) {
+			done(false);
+		}
+	});
+
+	/* ---------- 初始化 ---------- */
+	function init() {
+		renderTree();
+		chrome.bookmarks.getTree(function (tree) {
+			if (!tree || !tree[0]) {
+				treeEl.innerHTML = '<div class="tree-empty">读取书签失败：没有返回数据</div>';
+				return;
+			}
+			state.tree = indexTree(tree[0], null);
+			// 默认展开顶层容器（书签栏 / 其他书签 / 移动设备书签）
+			(state.tree.children || []).forEach(function (c) {
+				if (isFolder(c)) state.expanded[c.id] = true;
+			});
+			try {
+				chrome.storage.local.get(STORE_KEY, function (res) {
+					if (res && res[STORE_KEY]) restore(res[STORE_KEY]);
+					rootNameInput.value = state.rootName;
+					renderTree();
+					updateSummary();
+				});
+			} catch (e) {
+				rootNameInput.value = state.rootName;
+				renderTree();
+				updateSummary();
+			}
+		});
+	}
+
+	init();
+})();

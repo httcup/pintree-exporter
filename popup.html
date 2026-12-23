@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+	<meta charset="UTF-8">
+	<title>导出书签 JSON</title>
+	<link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+	<header class="hd">
+		<div class="hd-logo" aria-hidden="true">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+			</svg>
+		</div>
+		<div class="hd-txt">
+			<h1>书签导出</h1>
+			<p>导出为 Pintree 导航站可用的 JSON</p>
+		</div>
+	</header>
+
+	<main class="main">
+		<section class="panel">
+			<div class="sec-hd">
+				<span class="sec-title">选择要导出的书签文件夹</span>
+				<span class="sec-tools">
+					<button type="button" id="expandBtn" title="展开全部">全部展开</button>
+					<button type="button" id="collapseBtn" title="收起全部">全部收起</button>
+				</span>
+			</div>
+			<div class="search-wrap">
+				<svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<circle cx="11" cy="11" r="7" />
+					<path d="M21 21l-4.3-4.3" />
+				</svg>
+				<input type="search" id="filterInput" class="search" placeholder="搜索文件夹名称…" autocomplete="off" spellcheck="false" aria-label="搜索文件夹">
+			</div>
+			<div id="tree" class="tree" role="tree" aria-label="Chrome 书签文件夹"></div>
+			<div class="tree-tip">
+				勾选文件夹即导出其整棵子树；点 <span class="mini-edit" aria-hidden="true">✎</span> 可重命名或给任意层级的文件夹加锁。
+			</div>
+		</section>
+
+		<section class="panel panel-root" id="rootPanel">
+			<label class="root-label" for="rootNameInput">外层文件夹名称</label>
+			<input type="text" id="rootNameInput" class="text-input" maxlength="120" placeholder="我的收藏" autocomplete="off" spellcheck="false">
+			<p class="root-hint" id="rootHint">同时勾选多个文件夹时，它们会被包在这个外层文件夹里；只勾选一个时，该文件夹本身就是顶层。</p>
+		</section>
+	</main>
+
+	<footer class="ft">
+		<div class="summary" id="summary">正在读取书签…</div>
+		<div class="actions">
+			<button type="button" class="btn" id="copyBtn" disabled title="复制 JSON 到剪贴板，方便直接粘贴到 GitHub 在线编辑或后台导入">复制 JSON</button>
+			<button type="button" class="btn btn-primary" id="exportBtn" disabled>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M12 3v12" />
+					<path d="M7 10l5 5 5-5" />
+					<path d="M4 21h16" />
+				</svg>
+				导出 pintree.json
+			</button>
+		</div>
+		<div class="status" id="status" role="status" aria-live="polite"></div>
+		<div class="ft-tip">导出后用它覆盖仓库里的 <code>json/pintree.json</code> 即可生效。浏览器需在 <code>chrome://extensions</code> 以「加载已解压的扩展程序」方式安装。</div>
+	</footer>
+
+	<script src="popup.js"></script>
+</body>
+
+</html>
