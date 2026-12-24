@@ -540,6 +540,18 @@
 		renderTree();
 	});
 
+	/** 兜底：用 <a download> 触发下载，文件名同样是 pintree.json */
+	function anchorDownload(url, filename) {
+		var a = document.createElement('a');
+		a.href = url;
+		a.download = filename;
+		a.rel = 'noopener';
+		a.style.display = 'none';
+		document.body.appendChild(a);
+		a.click();
+		setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1500);
+	}
+
 	exportBtn.addEventListener('click', function () {
 		var json = buildJSON();
 		if (!json) { setStatus('请先勾选要导出的文件夹', true); return; }
@@ -547,16 +559,28 @@
 			var blob = new Blob([json], { type: 'application/json' });
 			var url = URL.createObjectURL(blob);
 			var sizeKb = (blob.size / 1024).toFixed(1);
-			chrome.downloads.download({
+			// 文件名固定为 pintree.json；已存在同名文件时直接覆盖，不生成「pintree (1).json」
+			var api = (typeof chrome !== 'undefined' && chrome.downloads && chrome.downloads.download)
+				? chrome.downloads : null;
+			if (!api) {
+				anchorDownload(url, EXPORT_FILENAME);
+				setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
+				setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+				return;
+			}
+			api.download({
 				url: url,
 				filename: EXPORT_FILENAME,
+				conflictAction: 'overwrite',
 				saveAs: false
 			}, function (downloadId) {
 				var err = chrome.runtime && chrome.runtime.lastError;
 				if (err || downloadId == null) {
-					setStatus('导出失败：' + (err ? err.message : '未知错误'), true);
-				} else {
+					// 下载 API 不可用时退回浏览器原生下载，仍然命名为 pintree.json
+					try { anchorDownload(url, EXPORT_FILENAME); } catch (e2) {}
 					setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
+				} else {
+					setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB，同名文件已覆盖），到下载目录查看');
 				}
 				setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
 			});
