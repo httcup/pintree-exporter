@@ -34,6 +34,14 @@
 	var copyBtn = document.getElementById('copyBtn');
 	var expandBtn = document.getElementById('expandBtn');
 	var collapseBtn = document.getElementById('collapseBtn');
+	var ghTokenInput = document.getElementById('ghToken');
+	var ghRepoInput = document.getElementById('ghRepo');
+	var ghBranchInput = document.getElementById('ghBranch');
+	var ghPathInput = document.getElementById('ghPath');
+	var ghAutoInput = document.getElementById('ghAuto');
+	var ghPushBtn = document.getElementById('ghPushBtn');
+	var ghStatusEl = document.getElementById('ghStatus');
+	var ghStateEl = document.getElementById('ghState');
 
 	/* ---------- 状态 ---------- */
 	var state = {
@@ -49,8 +57,17 @@
 		onlineMeta: {},      // 线上数据索引：规范化网址 -> { desc, icon }
 		onlineState: 'idle', // idle | loading | ok | err
 		onlinePromise: null,
-		mergedDescs: 0       // 本次导出从线上合并回来的 desc 条数
+		mergedDescs: 0,      // 本次导出从线上合并回来的 desc 条数
+		gh: {                // GitHub 直接更新配置（存 chrome.storage.local）
+			token: '',
+			repo: 'httcup/httcup.github.io',
+			branch: 'gh-pages',
+			path: 'json/pintree.json',
+			auto: true
+		},
+		ghBusy: false
 	};
+	var GH_KEY = 'pintreeExporterGh';
 	var saveTimer = null;
 
 	/* ---------- 工具 ---------- */
@@ -715,17 +732,21 @@
 	function doExport() {
 		var json = buildJSON();
 		if (!json) { setStatus('请先勾选要导出的文件夹', true); return; }
+		var sizeKb = (new Blob([json]).size / 1024).toFixed(1);
+		// 用 data URL 而不是 blob URL：blob URL 属于弹窗页面，弹窗关闭后可能失效，
+		// Chrome 会退回成「一串 UUID.json」这样的随机文件名；data URL 自带内容，文件名稳定为 pintree.json。
+		var url = 'data:application/json;charset=utf-8;base64,' + utf8ToBase64(json);
+		function afterDownload(msg) {
+			setStatus(msg);
+			if (state.gh.auto && ghConfigured()) pushToGithub(json);
+		}
 		try {
-			var blob = new Blob([json], { type: 'application/json' });
-			var url = URL.createObjectURL(blob);
-			var sizeKb = (blob.size / 1024).toFixed(1);
 			// 文件名固定为 pintree.json；已存在同名文件时直接覆盖，不生成「pintree (1).json」
 			var api = (typeof chrome !== 'undefined' && chrome.downloads && chrome.downloads.download)
 				? chrome.downloads : null;
 			if (!api) {
 				anchorDownload(url, EXPORT_FILENAME);
-				setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
-				setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+				afterDownload('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
 				return;
 			}
 			api.download({
@@ -738,11 +759,10 @@
 				if (err || downloadId == null) {
 					// 下载 API 不可用时退回浏览器原生下载，仍然命名为 pintree.json
 					try { anchorDownload(url, EXPORT_FILENAME); } catch (e2) {}
-					setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
+					afterDownload('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB），到下载目录查看');
 				} else {
-					setStatus('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB，同名文件已覆盖），到下载目录查看');
+					afterDownload('已导出 ' + EXPORT_FILENAME + '（' + sizeKb + ' KB，同名文件已覆盖），到下载目录查看');
 				}
-				setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
 			});
 		} catch (e) {
 			setStatus('导出失败：' + (e && e.message ? e.message : e), true);
@@ -767,9 +787,180 @@
 		}
 	}
 
+	/* ---------- GitHub 直接更新 ---------- */
+	function utf8ToBase64(str) {
+		var bytes = new TextEncoder().encode(String(str));
+		var bin = '';
+		var CH = 0x8000;
+		for (var i = 0; i < bytes.length; i += CH) {
+			bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+		}
+		return btoa(bin);
+	}
+
+	function ghConfigured() {
+		var g = state.gh;
+		return !!(trimStr(g.token) && trimStr(g.repo) && trimStr(g.path));
+	}
+	function saveGh() {
+		try { chrome.storage.local.set({ [GH_KEY]: state.gh }); } catch (e) { /* 忽略存储失败 */ }
+	}
+	function restoreGh(saved) {
+		if (!saved || typeof saved !== 'object') return;
+		if (typeof saved.token === 'string') state.gh.token = saved.token;
+		if (trimStr(saved.repo)) state.gh.repo = trimStr(saved.repo);
+		if (trimStr(saved.branch)) state.gh.branch = trimStr(saved.branch);
+		if (trimStr(saved.path)) state.gh.path = trimStr(saved.path);
+		if (typeof saved.auto === 'boolean') state.gh.auto = saved.auto;
+	}
+	function syncGhInputs() {
+		ghTokenInput.value = state.gh.token;
+		ghRepoInput.value = state.gh.repo;
+		ghBranchInput.value = state.gh.branch;
+		ghPathInput.value = state.gh.path;
+		ghAutoInput.checked = !!state.gh.auto;
+	}
+	function updateGhUi() {
+		var ok = ghConfigured();
+		ghStateEl.textContent = ok ? ('已配置' + (state.gh.auto ? ' · 自动上传' : '')) : '未配置';
+		ghStateEl.classList.toggle('on', ok);
+		ghPushBtn.disabled = !ok || state.ghBusy;
+	}
+	function ghSetStatus(msg, isErr) {
+		ghStatusEl.textContent = msg || '';
+		ghStatusEl.className = 'status gh-status' + (isErr ? ' err' : '');
+	}
+
+	function ghHeaders(extra) {
+		var h = {
+			'Authorization': 'Bearer ' + trimStr(state.gh.token),
+			'Accept': 'application/vnd.github+json',
+			'X-GitHub-Api-Version': '2022-11-28'
+		};
+		if (extra) Object.keys(extra).forEach(function (k) { h[k] = extra[k]; });
+		return h;
+	}
+
+	function ghApi(path, opts) {
+		opts = opts || {};
+		var init = {
+			method: opts.method || 'GET',
+			headers: ghHeaders(opts.headers),
+			cache: 'no-store'
+		};
+		if (opts.body != null) init.body = opts.body;
+		return fetch('https://api.github.com' + path, init).then(function (res) {
+			return res.text().then(function (t) {
+				var data = null;
+				try { data = t ? JSON.parse(t) : null; } catch (e) { /* 非 JSON */ }
+				if (!res.ok) {
+					var msg = data && data.message ? data.message : ('HTTP ' + res.status);
+					if (res.status === 401) msg = 'Token 无效或已过期（' + msg + '）';
+					else if (res.status === 403) msg = '没有权限或触发了频率限制（' + msg + '）';
+					else if (res.status === 404) msg = '找不到仓库 / 分支 / 文件，请检查配置（' + msg + '）';
+					var err = new Error(msg);
+					err.status = res.status;
+					throw err;
+				}
+				return data;
+			});
+		});
+	}
+
+	function ghFilePath() {
+		var p = trimStr(state.gh.path).replace(/^\/+/, '');
+		return p.split('/').map(encodeURIComponent).join('/');
+	}
+
+	/* 把 JSON 提交到仓库指定文件（已存在则带 sha 覆盖），返回 commit 信息 */
+	function pushToGithub(json) {
+		if (!ghConfigured()) {
+			ghSetStatus('请先填写 GitHub Token 和仓库信息', true);
+			return Promise.resolve(false);
+		}
+		if (state.ghBusy) return Promise.resolve(false);
+		var repo = trimStr(state.gh.repo).replace(/^https?:\/\/github\.com\//i, '').replace(/^\/+|\/+$/g, '');
+		var branch = trimStr(state.gh.branch) || 'gh-pages';
+		var fp = ghFilePath();
+		var base = '/repos/' + repo + '/contents/' + fp;
+		var putBody = function (sha) {
+			var payload = {
+				message: 'chore: 更新书签数据（pintree-exporter）',
+				content: utf8ToBase64(json),
+				branch: branch
+			};
+			if (sha) payload.sha = sha;
+			return ghApi(base, {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(payload)
+			});
+		};
+		state.ghBusy = true;
+		updateGhUi();
+		ghSetStatus('正在上传到 GitHub…');
+		setStatus('正在上传到 GitHub…');
+
+		function attempt(retry) {
+			return ghApi(base + '?ref=' + encodeURIComponent(branch)).then(function (info) {
+				return info && info.sha ? info.sha : null;
+			}, function (err) {
+				if (err.status === 404) return null; // 文件还不存在则新建
+				throw err;
+			}).then(putBody).catch(function (err) {
+				// 远端文件刚被别人更新导致 sha 冲突 / 校验失败：重新取 sha 再试一次
+				if (retry && (err.status === 409 || err.status === 422)) return attempt(false);
+				throw err;
+			});
+		}
+
+		return attempt(true).then(function (res) {
+			var sha = res && res.commit && res.commit.sha ? String(res.commit.sha).slice(0, 7) : '';
+			var msg = '已上传到 GitHub' + (sha ? '（commit ' + sha + '）' : '') + '，稍后自动重新部署';
+			state.ghBusy = false;
+			updateGhUi();
+			ghSetStatus(msg);
+			setStatus(msg);
+			return true;
+		}, function (err) {
+			state.ghBusy = false;
+			updateGhUi();
+			var m = '上传失败：' + (err && err.message ? err.message : err);
+			ghSetStatus(m, true);
+			setStatus(m, true);
+			return false;
+		});
+	}
+
+	/* ---------- GitHub 配置交互 ---------- */
+	ghPushBtn.addEventListener('click', function () {
+		if (!ghConfigured()) { ghSetStatus('请先填写 GitHub Token 和仓库信息', true); return; }
+		whenOnlineReady(function () {
+			var json = buildJSON();
+			if (!json) { setStatus('请先勾选要导出的文件夹', true); ghSetStatus('请先勾选要导出的文件夹', true); return; }
+			pushToGithub(json);
+		});
+	});
+	function bindGhInput(input, key, isCheck) {
+		input.addEventListener(isCheck ? 'change' : 'input', function () {
+			var v = isCheck ? !!input.checked : input.value;
+			if (key === 'repo' || key === 'branch' || key === 'path') v = trimStr(v);
+			state.gh[key] = v;
+			saveGh();
+			updateGhUi();
+		});
+	}
+	bindGhInput(ghTokenInput, 'token', false);
+	bindGhInput(ghRepoInput, 'repo', false);
+	bindGhInput(ghBranchInput, 'branch', false);
+	bindGhInput(ghPathInput, 'path', false);
+	bindGhInput(ghAutoInput, 'auto', true);
+
 	/* ---------- 初始化 ---------- */
 	function init() {
 		renderTree();
+		syncGhInputs();
+		updateGhUi();
 		loadOnlineMeta();
 		chrome.bookmarks.getTree(function (tree) {
 			if (!tree || !tree[0]) {
@@ -782,9 +973,12 @@
 				if (isFolder(c)) state.expanded[c.id] = true;
 			});
 			try {
-				chrome.storage.local.get(STORE_KEY, function (res) {
+				chrome.storage.local.get([STORE_KEY, GH_KEY], function (res) {
 					if (res && res[STORE_KEY]) restore(res[STORE_KEY]);
+					if (res && res[GH_KEY]) restoreGh(res[GH_KEY]);
 					rootNameInput.value = state.rootName;
+					syncGhInputs();
+					updateGhUi();
 					renderTree();
 					updateSummary();
 				});

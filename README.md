@@ -5,8 +5,9 @@
 - 自由勾选要导出的书签文件夹（任意层级，可多选）
 - 导出时**重命名**任意文件夹（包括深层子文件夹）
 - 给任意文件夹**加锁**（写入 `lock` 字段，如 `"lock": "IA=="`，与站点/后台的密码校验一致）
-- 一键导出 `pintree.json`，或复制 JSON 到剪贴板
+- 一键导出 `pintree.json`（固定文件名），或复制 JSON 到剪贴板
 - 自动记住上次勾选的文件夹、重命名和加锁设置
+- **直接更新到 GitHub**：填好 GitHub Token 与仓库后，导出时可顺便把 `json/pintree.json` 直接提交到仓库（自动带 sha 覆盖已有文件），不用再手动下载再粘贴；也可以点「立即上传到 GitHub」单独提交
 - **自动保留线上维护的内容**：导出时自动抓取线上 `json/pintree.json`，按网址合并后台填写的网站介绍（`desc`）与图标（`icon`），这样「后台维护」和「浏览器插件导出」两条更新路径互不覆盖（匹配时忽略 http/https、www. 前缀、末尾斜杠和 #hash 的差异）
 
 ## 安装
@@ -26,8 +27,12 @@
 3. 想改名字或加锁：鼠标移到任意文件夹行上，点右侧的 ✎：
    - **导出名称**：留空则使用原名；
    - **加锁**：勾选后填入 lock 值（默认 `IA==`，即站点里「我的加密书签」用的锁）。
-4. 点「导出 `pintree.json`」，文件固定以 **`pintree.json`** 命名保存到浏览器下载目录（已有同名文件会直接覆盖）。
-5. 把 `pintree.json` 覆盖到仓库的 `json/pintree.json` 并提交即可；或打开 [书签后台](https://xhxh.vip/admin/) 用「导入」粘贴（导入只替换编辑区，点「发布」后生效）。
+4. （可选，推荐）展开「直接更新到 GitHub」：
+   - **Token**：在 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens 新建一个，Repository access 只选 `httcup/httcup.github.io`，Permissions → Repository permissions → **Contents 设为 Read and write**；把生成的 `github_pat_…` 粘进来（只保存在本机浏览器）；
+   - 仓库、分支、路径默认已填好：`httcup/httcup.github.io` / `gh-pages` / `json/pintree.json`；
+   - 勾选「导出时自动上传到 GitHub」后，点导出就会同时把合并好的 JSON 直接提交到仓库，GitHub Pages 自动重新部署；也可以随时点「立即上传到 GitHub」单独提交。
+5. 点「导出 `pintree.json`」，文件固定以 **`pintree.json`** 命名保存到浏览器下载目录（已有同名文件会直接覆盖）。
+6. 如果没配 GitHub Token：把 `pintree.json` 覆盖到仓库的 `json/pintree.json` 并提交即可；或打开 [书签后台](https://xhxh.vip/admin/) 用「导入」粘贴（导入只替换编辑区，点「发布」后生效）。
 
 ## 导出格式
 
@@ -65,9 +70,18 @@
 | `storage` | 记住勾选、重命名、加锁等设置（仅保存在本地浏览器） |
 | `clipboardWrite` | 「复制 JSON」按钮 |
 
-扩展申请了 `https://xhxh.vip/*` 与 `https://raw.githubusercontent.com/*` 的访问权限，仅用于读取线上 `json/pintree.json` 里已有的 `desc` / `icon` 做合并；除了这次只读请求外，所有数据都只在本地处理，不会上传到任何服务器。
+扩展申请了以下站点权限，均只用于对应功能：
+
+- `https://xhxh.vip/*` 与 `https://raw.githubusercontent.com/*`：读取线上 `json/pintree.json` 里已有的 `desc` / `icon` 做合并（只读）；
+- `https://api.github.com/*`：仅在你配置了 Token 并点击上传/开启自动上传时，调用 GitHub Contents API 提交 `json/pintree.json`。
+
+Token 保存在 `chrome.storage.local`（仅本机）；除此之外所有数据都只在本地处理。
 
 ## 更新说明
+
+### v1.0.3
+- 新增「直接更新到 GitHub」：配置 Fine-grained Token 后，导出时可自动（或手动）把合并后的数据提交到仓库指定文件，带已有文件 sha 覆盖，遇到并发冲突自动重取 sha 重试一次。
+- 本地导出改用 data URL 生成 `pintree.json`：修复某些情况下下载文件被 Chrome 命名为 `一串UUID.json` 的问题，文件名稳定为 `pintree.json` 并直接覆盖旧文件。
 
 ### v1.0.2
 - 导出 / 复制时自动同步线上 `json/pintree.json`，按网址把已有的 `desc`（网站介绍）与 `icon`（自定义图标）合并回导出的书签中；线上请求失败不影响正常导出。
