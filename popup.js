@@ -1,7 +1,8 @@
-/* Pintree 书签导出 v1.0.0
+/* Pintree 书签导出 v1.0.2
  * 把 Chrome 书签导出为 Pintree 导航站可用的 JSON：
  *   [{ type: "folder", title: "...", lock?: "...", children: [ ... ] }]
- * 支持选择文件夹、重命名任意文件夹、给任意文件夹加 lock。
+ * 支持选择文件夹、重命名任意文件夹、给任意文件夹加 lock；
+ * 导出时自动抓取线上 json/pintree.json，按网址合并后台维护的网站介绍（desc）与自定义图标（icon）。
  */
 (function () {
 	'use strict';
@@ -10,6 +11,11 @@
 	var DEFAULT_ROOT_NAME = '我的收藏';
 	var DEFAULT_LOCK = 'IA==';
 	var EXPORT_FILENAME = 'pintree.json';
+	/* 线上成书签数据：优先站点域名，失败再试 GitHub 原始文件 */
+	var ONLINE_URLS = [
+		'https://xhxh.vip/json/pintree.json',
+		'https://raw.githubusercontent.com/httcup/httcup.github.io/gh-pages/json/pintree.json'
+	];
 
 	/* ---------- 图标 ---------- */
 	var ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2c.5 0 .97.24 1.26.65L11.3 8H19.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5Z"/></svg>';
@@ -39,7 +45,11 @@
 		rootName: DEFAULT_ROOT_NAME,
 		expanded: {},        // id -> true
 		editing: null,       // 正在编辑配置的文件夹 id
-		filter: ''
+		filter: '',
+		onlineMeta: {},      // 线上数据索引：规范化网址 -> { desc, icon }
+		onlineState: 'idle', // idle | loading | ok | err
+		onlinePromise: null,
+		mergedDescs: 0       // 本次导出从线上合并回来的 desc 条数
 	};
 	var saveTimer = null;
 
@@ -178,6 +188,131 @@
 		return out;
 	}
 
+	/* ---------- 线上 desc / icon 同步 ---------- */
+	/* 把网址规范化成若干匹配键：忽略 http/https 差异、www. 前缀、末尾斜杠与 #hash */
+	function urlKeys(raw) {
+		var keys = [];
+		var s = trimStr(raw);
+		if (!s) return keys;
+		try {
+			var u = new URL(s);
+			if (u.protocol !== 'http:' && u.protocol !== 'https:') return keys;
+			var host = u.hostname.toLowerCase();
+			var path = u.pathname.replace(/\/+$/, '');
+			var tail = path + (u.search || '');
+			keys.push(u.protocol + '//' + host + tail);
+			var bare = host.replace(/^www\./, '');
+			if (bare !== host) keys.push('//' + bare + tail);
+			keys.push('//' + host + tail);
+		} catch (e) { /* 非标准网址不参与匹配 */ }
+		return keys;
+	}
+
+	function collectOnlineMeta(data) {
+		var map = {};
+		(function walk(list) {
+			if (!Array.isArray(list)) return;
+			list.forEach(function (n) {
+				if (!n || typeof n !== 'object') return;
+				if (Array.isArray(n.children)) walk(n.children);
+				if (!n.url) return;
+				var d = n.desc != null ? n.desc : n.description;
+				d = d == null ? '' : String(d).replace(/\s+/g, ' ').trim();
+				var ic = n.icon == null ? '' : String(n.icon).trim();
+				if (!d && !ic) return;
+				urlKeys(n.url).forEach(function (k) {
+					var cur = map[k];
+					if (!cur) cur = map[k] = { desc: '', icon: '' };
+					if (!cur.desc && d) cur.desc = d;
+					if (!cur.icon && ic) cur.icon = ic;
+				});
+			});
+		})(data);
+		return map;
+	}
+
+	function lookupOnline(url) {
+		var map = state.onlineMeta;
+		if (!map) return null;
+		var keys = urlKeys(url);
+		for (var i = 0; i < keys.length; i++) {
+			if (map[keys[i]]) return map[keys[i]];
+		}
+		return null;
+	}
+
+	function countMeta(map) {
+		var n = 0;
+		Object.keys(map).forEach(function (k) {
+			if (/^https?:\/\//.test(k) && map[k] && map[k].desc) n += 1;
+		});
+		return n;
+	}
+
+	function fetchOnlineJson(url, timeoutMs) {
+		return new Promise(function (resolve, reject) {
+			var done = false;
+			var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+			var timer = setTimeout(function () {
+				if (done) return;
+				done = true;
+				if (ctrl) { try { ctrl.abort(); } catch (e) {} }
+				reject(new Error('timeout'));
+			}, timeoutMs || 6000);
+			var opts = { cache: 'no-store', credentials: 'omit' };
+			if (ctrl) opts.signal = ctrl.signal;
+			fetch(url, opts).then(function (res) {
+				if (!res.ok) throw new Error('HTTP ' + res.status);
+				return res.json();
+			}).then(function (data) {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				resolve(data);
+			}, function (err) {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				reject(err);
+			});
+		});
+	}
+
+	function loadOnlineMeta() {
+		if (state.onlineState === 'ok') return Promise.resolve(state.onlineMeta);
+		if (state.onlinePromise) return state.onlinePromise;
+		state.onlineState = 'loading';
+		var p = Promise.resolve().then(function () {
+			var chain = Promise.reject(new Error('no url'));
+			ONLINE_URLS.forEach(function (u) {
+				chain = chain.catch(function () {
+					return fetchOnlineJson(u, 6000).then(function (data) {
+						if (!Array.isArray(data)) throw new Error('bad json');
+						return data;
+					});
+				});
+			});
+			return chain;
+		}).then(function (data) {
+			var map = collectOnlineMeta(data);
+			state.onlineMeta = map;
+			state.onlineState = 'ok';
+			state.onlinePromise = null;
+			var n = countMeta(map);
+			if (n > 0) setStatus('已从线上同步 ' + n + ' 条网站介绍，导出时会按网址自动保留');
+			updateSummary();
+			return map;
+		}, function () {
+			state.onlineMeta = {};
+			state.onlineState = 'err';
+			state.onlinePromise = null;
+			updateSummary();
+			return state.onlineMeta;
+		});
+		state.onlinePromise = p;
+		return p;
+	}
+
 	/* ---------- 导出数据 ---------- */
 	function folderToNode(folder) {
 		var out = { type: 'folder', title: effectiveTitle(folder) };
@@ -185,7 +320,13 @@
 		if (lock) out.lock = lock;
 		out.children = (folder.children || []).map(function (c) {
 			if (c.url) {
-				return { type: 'link', title: c.title || c.url, url: c.url };
+				var link = { type: 'link', title: c.title || c.url, url: c.url };
+				var meta = lookupOnline(c.url);
+				if (meta) {
+					if (meta.desc) { link.desc = meta.desc; state.mergedDescs += 1; }
+					if (meta.icon) link.icon = meta.icon;
+				}
+				return link;
 			}
 			return folderToNode(c);
 		});
@@ -195,6 +336,7 @@
 	function buildData() {
 		var roots = rootSelections();
 		if (!roots.length) return null;
+		state.mergedDescs = 0;
 		if (roots.length === 1) return [folderToNode(roots[0])];
 		var name = trimStr(state.rootName) || DEFAULT_ROOT_NAME;
 		return [{
@@ -426,7 +568,8 @@
 		}
 
 		summaryEl.className = 'summary ready';
-		summaryEl.textContent = '已选 ' + roots.length + ' 个文件夹 · ' + folders + ' 个分类 · ' + links + ' 条书签 · 约 ' + sizeText;
+		summaryEl.textContent = '已选 ' + roots.length + ' 个文件夹 · ' + folders + ' 个分类 · ' + links + ' 条书签 · 约 ' + sizeText
+			+ (state.mergedDescs > 0 ? ' · 已合并线上介绍 ' + state.mergedDescs + ' 条' : '');
 		exportBtn.disabled = links === 0;
 		copyBtn.disabled = links === 0;
 	}
@@ -552,7 +695,24 @@
 		setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1500);
 	}
 
+	/* 先等线上 desc 同步完，再生成 JSON，保证合并结果写入导出文件 */
+	function whenOnlineReady(fn) {
+		if (state.onlineState === 'ok') { fn(); return; }
+		if (state.onlineState === 'loading') {
+			setStatus('正在同步线上已有的网站介绍…');
+			loadOnlineMeta().then(fn);
+			return;
+		}
+		// idle / err：尝试现拉一次（最多 6 秒），失败也照常继续
+		setStatus('正在同步线上已有的网站介绍…');
+		loadOnlineMeta().then(fn);
+	}
+
 	exportBtn.addEventListener('click', function () {
+		whenOnlineReady(doExport);
+	});
+
+	function doExport() {
 		var json = buildJSON();
 		if (!json) { setStatus('请先勾选要导出的文件夹', true); return; }
 		try {
@@ -587,9 +747,13 @@
 		} catch (e) {
 			setStatus('导出失败：' + (e && e.message ? e.message : e), true);
 		}
-	});
+	}
 
 	copyBtn.addEventListener('click', function () {
+		whenOnlineReady(doCopy);
+	});
+
+	function doCopy() {
 		var json = buildJSON();
 		if (!json) return;
 		function done(ok) {
@@ -601,11 +765,12 @@
 		} catch (e) {
 			done(false);
 		}
-	});
+	}
 
 	/* ---------- 初始化 ---------- */
 	function init() {
 		renderTree();
+		loadOnlineMeta();
 		chrome.bookmarks.getTree(function (tree) {
 			if (!tree || !tree[0]) {
 				treeEl.innerHTML = '<div class="tree-empty">读取书签失败：没有返回数据</div>';
