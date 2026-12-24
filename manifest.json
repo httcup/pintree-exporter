@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Pintree 书签导出",
   "short_name": "书签导出",
-  "version": "1.1.0",
-  "description": "把 Chrome 书签导出为 Pintree / xhxh.vip 导航站可用的 JSON。可选择文件夹、重命名、加锁，导出时按网址合并线上已有的简介、标签与图标，支持用笔记站免费 AI 生成简介和标签，并可一键直接更新到 GitHub 仓库。",
+  "version": "1.1.1",
+  "description": "把 Chrome 书签导出为 Pintree / xhxh.vip 导航站可用的 JSON。可选择文件夹、重命名、加锁，导出时按网址合并线上已有的简介、标签与图标，支持用笔记站免费 AI 或自定义 OpenAI 兼容 API 生成简介和标签，并可一键直接更新到 GitHub 仓库。",
   "minimum_chrome_version": "88",
   "permissions": [
     "bookmarks",

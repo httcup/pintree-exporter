@@ -1,4 +1,4 @@
-/* AI 整理书签：读取弹窗写入的待整理队列，调用「笔记站」的站内免费 AI 生成简介与标签。
+/* AI 整理书签：读取弹窗写入的待整理队列，调用「笔记站免费 AI」或「自定义 OpenAI 兼容 API」生成简介与标签。
  * 结果按规范化网址缓存在 chrome.storage.local 的 pintreeAiData，弹窗导出时自动合并。
  */
 (function () {
@@ -7,6 +7,8 @@
 	var AI_KEY = 'pintreeAiData';
 	var AI_QUEUE_KEY = 'pintreeAiQueue';
 	var AI_AUTH_KEY = 'pintreeAiAuth';
+	var AI_CUSTOM_KEY = 'pintreeAiCustom';
+	var AI_MODE_KEY = 'pintreeAiMode';
 	var DEFAULT_BASE = 'https://notes-4fi.pages.dev';
 	var BATCH = 12;          // 每次请求整理多少条书签
 	var CONCURRENCY = 3;     // 并发请求数
@@ -17,13 +19,18 @@
 	var els = {
 		base: $('aiBase'), name: $('aiName'), key: $('aiKey'),
 		loginBtn: $('loginBtn'), logoutBtn: $('logoutBtn'), authBadge: $('authBadge'), authStatus: $('authStatus'),
+		modeSeg: $('modeSeg'), notesPane: $('notesPane'), customPane: $('customPane'),
+		custBase: $('custBase'), custModel: $('custModel'), custKey: $('custKey'),
+		customSaveBtn: $('customSaveBtn'), customStatus: $('customStatus'),
 		queueBadge: $('queueBadge'), stTotal: $('stTotal'), stDesc: $('stDesc'), stTags: $('stTags'), stTodo: $('stTodo'),
 		startBtn: $('startBtn'), stopBtn: $('stopBtn'), reloadBtn: $('reloadBtn'), runStatus: $('runStatus'),
 		progressBar: $('progressBar'), progressText: $('progressText'), log: $('log')
 	};
 
 	var state = {
+		mode: 'notes',       // notes = 笔记站免费 AI；custom = 自定义 OpenAI 兼容 API
 		auth: { base: DEFAULT_BASE, token: '', name: '', vip: false, uid: '' },
+		custom: { base: '', model: '', key: '' },
 		data: {},
 		queue: [],
 		running: false,
@@ -107,21 +114,81 @@
 		});
 	}
 
+	/* ---------- 自定义 API 配置 ---------- */
+	function normalizeCustomBase(raw) {
+		var s = trimStr(raw);
+		if (!s) return '';
+		if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+		return s.replace(/\/+$/, '');
+	}
+	function customEndpoint() {
+		var base = normalizeCustomBase(state.custom.base);
+		if (!base) return '';
+		if (/\/chat\/completions$/i.test(base)) return base;
+		return base + '/chat/completions';
+	}
+	function customConfigured() {
+		var base = normalizeCustomBase(state.custom.base);
+		var model = trimStr(state.custom.model);
+		if (!base || !model) return false;
+		try {
+			var u = new URL(base);
+			if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+		} catch (e) { return false; }
+		return true;
+	}
+	function readCustomInputs() {
+		state.custom.base = trimStr(els.custBase.value);
+		state.custom.model = trimStr(els.custModel.value);
+		state.custom.key = trimStr(els.custKey.value);
+	}
+	function fillCustomInputs() {
+		els.custBase.value = state.custom.base || '';
+		els.custModel.value = state.custom.model || '';
+		els.custKey.value = state.custom.key || '';
+	}
+	function saveCustom() {
+		return storageSet({ [AI_CUSTOM_KEY]: { base: state.custom.base, model: state.custom.model, key: state.custom.key } });
+	}
+
 	function renderAuth() {
 		var a = state.auth;
-		if (a.token) {
+		var isCustom = state.mode === 'custom';
+		if (isCustom) {
+			els.authBadge.textContent = customConfigured() ? ('自定义：' + trimStr(state.custom.model)) : '自定义 API 未配置';
+			els.authBadge.className = 'badge ' + (customConfigured() ? 'on' : 'warn');
+		} else if (a.token) {
 			els.authBadge.textContent = '已登录：' + (a.name || '账号') + (a.vip ? ' · VIP 不限次' : ' · 普通账号');
 			els.authBadge.className = 'badge on';
-			els.logoutBtn.hidden = false;
-			setStatus(els.authStatus, '已保存登录状态（90 天内有效），可以直接开始生成。');
+			if (!els.authStatus.textContent) setStatus(els.authStatus, '已保存登录状态（90 天内有效），可以直接开始生成。');
 		} else {
 			els.authBadge.textContent = '未登录（匿名每天 20 次）';
 			els.authBadge.className = 'badge warn';
-			els.logoutBtn.hidden = true;
 		}
+		els.logoutBtn.hidden = !a.token || isCustom;
 		els.base.value = a.base || DEFAULT_BASE;
 		els.name.value = a.name || '';
+		// 切换面板
+		els.notesPane.hidden = isCustom;
+		els.customPane.hidden = !isCustom;
+		var btns = els.modeSeg.querySelectorAll('.seg-btn');
+		for (var i = 0; i < btns.length; i++) {
+			btns[i].classList.toggle('on', btns[i].getAttribute('data-mode') === state.mode);
+		}
+		if (isCustom && !els.customStatus.textContent) {
+			setStatus(els.customStatus, customConfigured() ? '已保存自定义 API，可直接开始生成。' : '填写后点「保存并测试连接」。');
+		}
 		updateButtons();
+	}
+
+	function setMode(mode) {
+		if (mode !== 'notes' && mode !== 'custom') return;
+		if (state.running) { setStatus(els.runStatus, '正在生成中，请先停止再切换 AI 服务', true); return; }
+		if (state.mode === 'custom') readCustomInputs();
+		state.mode = mode;
+		storageSet({ [AI_MODE_KEY]: mode });
+		if (mode === 'custom') fillCustomInputs();
+		renderAuth();
 	}
 
 	function login() {
@@ -154,7 +221,7 @@
 			els.loginBtn.disabled = false;
 			renderAuth();
 			setStatus(els.authStatus, '登录成功：' + (state.auth.name || '账号') + (state.auth.vip ? '（VIP 不限次）' : '（普通账号每天 80 次）'));
-			loadProviders().catch(function () {});
+			if (state.mode === 'notes') loadProviders().catch(function () {});
 		}, function (err) {
 			els.loginBtn.disabled = false;
 			setStatus(els.authStatus, '登录失败：' + (err && err.message ? err.message : err), true);
@@ -238,19 +305,21 @@
 		});
 	}
 
-	function aiError(status, text) {
+	function aiError(status, text, isCustom) {
 		var msg = text || '';
 		var code = '';
 		try {
 			var j = JSON.parse(text);
-			msg = j.error || j.message || text;
-			code = j.code || '';
+			var e = j.error;
+			if (e && typeof e === 'object') msg = e.message || e.code || text;
+			else msg = e || j.message || text;
+			code = j.code || (e && e.code) || '';
 		} catch (e) {}
 		var err = new Error(msg || ('HTTP ' + status));
 		err.status = status;
 		err.code = code;
-		if (status === 401) err.fatal = 'auth';
-		else if (status === 429 || code === 'quota') err.fatal = 'quota';
+		if (status === 401 || (isCustom && status === 403)) err.fatal = 'auth';
+		else if (!isCustom && (status === 429 || code === 'quota')) err.fatal = 'quota';
 		return err;
 	}
 
@@ -293,6 +362,66 @@
 			});
 		}
 		return attempt(0);
+	}
+
+	/* ---------- 自定义 OpenAI 兼容 API ---------- */
+	function callCustomAi(prompt) {
+		var endpoint = customEndpoint();
+		var model = trimStr(state.custom.model);
+		var key = trimStr(state.custom.key);
+		if (!endpoint || !model) return Promise.reject(new Error('请先填写自定义 API 地址和模型'));
+		var ctrl = new AbortController();
+		var timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 120000);
+		var headers = { 'Content-Type': 'application/json' };
+		if (key) headers['Authorization'] = 'Bearer ' + key;
+		var body = {
+			model: model,
+			messages: [{ role: 'user', content: prompt }],
+			temperature: 0.3,
+			stream: false
+		};
+		return fetch(endpoint, {
+			method: 'POST',
+			headers: headers,
+			body: JSON.stringify(body),
+			signal: ctrl.signal
+		}).then(function (res) {
+			return res.text().then(function (t) {
+				clearTimeout(timer);
+				if (!res.ok) throw aiError(res.status, t, true);
+				return t;
+			});
+		}, function (err) {
+			clearTimeout(timer);
+			if (err && err.name === 'AbortError') throw new Error('请求超时');
+			throw err;
+		});
+	}
+
+	function extractOpenAiContent(text) {
+		var j = null;
+		try { j = JSON.parse(text); } catch (e) { throw new Error('接口返回的不是 JSON：' + String(text || '').slice(0, 80)); }
+		if (j && j.error) {
+			var m = j.error.message || j.error.code || j.error;
+			throw new Error(typeof m === 'string' ? m : JSON.stringify(m));
+		}
+		var choice = j && j.choices && j.choices[0];
+		var content = choice && choice.message ? choice.message.content : (choice && choice.text);
+		if (Array.isArray(content)) {
+			content = content.map(function (p) { return p && (p.text || p.content) ? (p.text || p.content) : ''; }).join('');
+		}
+		if (typeof content !== 'string' || !content.trim()) {
+			throw new Error('接口没有返回内容（请检查模型名或接口是否兼容 OpenAI 格式）');
+		}
+		return content;
+	}
+
+	/* 按当前模式调用模型：统一返回文本 */
+	function callModel(prompt) {
+		if (state.mode === 'custom') {
+			return callCustomAi(prompt).then(extractOpenAiContent);
+		}
+		return callAiWithFallback(prompt);
 	}
 
 	/* ---------- 提示词与解析 ---------- */
@@ -394,14 +523,17 @@
 
 	function processBatch(batch) {
 		var prompt = buildPrompt(batch);
-		return callAiWithFallback(prompt).then(function (text) {
+		return callModel(prompt).then(function (text) {
 			var arr = parseAiArray(text);
 			if (!arr) throw new Error('模型返回无法解析为 JSON');
 			return applyBatch(batch, arr);
 		}).catch(function (err) {
 			if (err && err.fatal) throw err;
-			// 解析失败 / 网络抖动重试一次
-			return callAiWithFallback(prompt).then(function (text) {
+			// 解析失败 / 网络抖动 / 限流：稍等后重试一次
+			var wait = (err && err.status === 429) ? 3000 : 300;
+			return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
+				return callModel(prompt);
+			}).then(function (text) {
 				var arr = parseAiArray(text);
 				if (!arr) throw new Error('模型返回无法解析为 JSON（已重试）');
 				return applyBatch(batch, arr);
@@ -410,10 +542,35 @@
 	}
 
 	/* ---------- 运行整体任务 ---------- */
+	function prepareModels() {
+		if (state.mode === 'custom') {
+			readCustomInputs();
+			var base = normalizeCustomBase(state.custom.base);
+			if (!customConfigured()) return Promise.reject(new Error('请先填写自定义 API 地址和模型'));
+			return requestOriginPermission(base).then(function (ok) {
+				if (!ok) throw new Error('没有获得访问 ' + base + ' 的权限');
+				return saveCustom();
+			}).then(function () {
+				log('使用自定义 API：' + trimStr(state.custom.model) + '（' + base + '/chat/completions）');
+			});
+		}
+		return loadProviders().then(function () {
+			var names = (state.providers || []).map(function (p) { return p.name + '(' + p.model + ')'; }).join(' / ');
+			log('可用免费模型：' + (names || '未知') + (state.providers.length > 1 ? '；失败会自动切换备用模型' : ''));
+		});
+	}
+
 	function runJob() {
 		if (state.running) return;
 		var pending = computePending();
 		if (!pending.length) { log('没有需要整理的条目。'); return; }
+		if (state.mode === 'custom' && !customConfigured()) {
+			readCustomInputs();
+			if (!customConfigured()) {
+				setStatus(els.runStatus, '请先填写自定义 API 地址和模型，并点「保存并测试连接」', true);
+				return;
+			}
+		}
 		state.running = true;
 		state.stop = false;
 		state.stats = { batches: 0, doneBatches: 0, addedDesc: 0, addedTags: 0, failed: 0 };
@@ -424,11 +581,11 @@
 		els.progressBar.style.width = '0%';
 		els.progressText.textContent = '准备中…';
 		setStatus(els.runStatus, '');
-		log('待整理 ' + pending.length + ' 条；模型：' + (state.auth.token ? (state.auth.vip ? 'VIP 不限次' : state.auth.name || '已登录') : '匿名（每天 20 次）'));
+		log('待整理 ' + pending.length + ' 条；服务：' + (state.mode === 'custom'
+			? '自定义 API（' + trimStr(state.custom.model) + '）'
+			: (state.auth.token ? (state.auth.vip ? '笔记站 VIP 不限次' : '笔记站 ' + (state.auth.name || '已登录')) : '笔记站匿名（每天 20 次）')));
 
-		loadProviders().then(function (j) {
-			var names = (state.providers || []).map(function (p) { return p.name + '(' + p.model + ')'; }).join(' / ');
-			log('可用免费模型：' + (names || '未知') + (state.providers.length > 1 ? '；失败会自动切换备用模型' : ''));
+		prepareModels().then(function () {
 			var batches = [];
 			for (var i = 0; i < pending.length; i += BATCH) batches.push(pending.slice(i, i + BATCH));
 			state.stats.batches = batches.length;
@@ -461,7 +618,7 @@
 				}, function (err) {
 					if (err && err.fatal) {
 						fatal = err;
-						if (err.fatal === 'auth') log('登录状态失效：请重新输入口令登录后再继续。', 'err');
+						if (err.fatal === 'auth') log(state.mode === 'custom' ? ('自定义 API 鉴权失败：' + (err.message || '')) : '登录状态失效：请重新输入口令登录后再继续。', 'err');
 						else if (err.fatal === 'quota') log('免费额度已用完：' + (err.message || ''), 'err');
 						return Promise.resolve();
 					}
@@ -482,7 +639,9 @@
 					refreshQueueFromData();
 					progress();
 					if (fatal) {
-						setStatus(els.runStatus, fatal.fatal === 'auth' ? '登录失效，请重新登录' : '额度已用完，明天再试或登录 VIP 账号', true);
+						setStatus(els.runStatus, fatal.fatal === 'auth'
+							? (state.mode === 'custom' ? '自定义 API 鉴权失败，请检查 API Key' : '登录失效，请重新登录')
+							: '额度已用完，明天再试或登录 VIP 账号', true);
 						log('已停止。已生成的结果已保存，不会丢失。', 'err');
 					} else if (state.stop) {
 						setStatus(els.runStatus, '已停止，可再次点「开始生成」继续');
@@ -498,12 +657,41 @@
 			state.running = false;
 			delete els.startBtn.dataset.busy;
 			updateButtons();
-			setStatus(els.runStatus, '无法读取 AI 配置：' + (err && err.message ? err.message : err), true);
-			log('读取 /api/ai 失败：' + (err && err.message ? err.message : err), 'err');
+			renderQueue();
+			setStatus(els.runStatus, '无法开始：' + (err && err.message ? err.message : err), true);
+			log('准备 AI 服务失败：' + (err && err.message ? err.message : err), 'err');
 		});
 	}
 
 	/* ---------- 事件绑定 ---------- */
+	els.modeSeg.addEventListener('click', function (e) {
+		var btn = e.target && e.target.closest ? e.target.closest('.seg-btn') : null;
+		if (!btn) return;
+		setMode(btn.getAttribute('data-mode'));
+	});
+	els.customSaveBtn.addEventListener('click', function () {
+		readCustomInputs();
+		var base = normalizeCustomBase(state.custom.base);
+		if (!customConfigured()) { setStatus(els.customStatus, '请填写 API 地址和模型（例如 https://api.deepseek.com/v1 + deepseek-chat）', true); return; }
+		setStatus(els.customStatus, '正在保存并测试连接…');
+		els.customSaveBtn.disabled = true;
+		requestOriginPermission(base).then(function (ok) {
+			if (!ok) throw new Error('没有获得访问 ' + base + ' 的权限');
+			return saveCustom();
+		}).then(function () {
+			renderAuth();
+			return callCustomAi('只回复两个字：收到').then(extractOpenAiContent);
+		}).then(function (txt) {
+			els.customSaveBtn.disabled = false;
+			var shown = String(txt || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+			setStatus(els.customStatus, '连接成功（模型回复：' + shown + '），设置已保存');
+			renderAuth();
+		}).catch(function (err) {
+			els.customSaveBtn.disabled = false;
+			setStatus(els.customStatus, '测试失败：' + (err && err.message ? err.message : err), true);
+		});
+	});
+	els.custKey.addEventListener('keydown', function (e) { if (e.key === 'Enter') els.customSaveBtn.click(); });
 	els.loginBtn.addEventListener('click', login);
 	els.key.addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
 	els.logoutBtn.addEventListener('click', function () {
@@ -521,13 +709,22 @@
 	els.reloadBtn.addEventListener('click', function () { loadAll(); });
 
 	function loadAll() {
-		return storageGet([AI_KEY, AI_QUEUE_KEY, AI_AUTH_KEY]).then(function (res) {
+		return storageGet([AI_KEY, AI_QUEUE_KEY, AI_AUTH_KEY, AI_CUSTOM_KEY, AI_MODE_KEY]).then(function (res) {
 			state.data = (res[AI_KEY] && typeof res[AI_KEY] === 'object') ? res[AI_KEY] : {};
 			var q = res[AI_QUEUE_KEY];
 			state.queue = (q && Array.isArray(q.items)) ? q.items : [];
 			if (res[AI_AUTH_KEY] && typeof res[AI_AUTH_KEY] === 'object') {
 				state.auth = Object.assign({ base: DEFAULT_BASE, token: '', name: '', vip: false, uid: '' }, res[AI_AUTH_KEY]);
 			}
+			if (res[AI_CUSTOM_KEY] && typeof res[AI_CUSTOM_KEY] === 'object') {
+				state.custom = {
+					base: trimStr(res[AI_CUSTOM_KEY].base),
+					model: trimStr(res[AI_CUSTOM_KEY].model),
+					key: trimStr(res[AI_CUSTOM_KEY].key)
+				};
+			}
+			if (res[AI_MODE_KEY] === 'custom' || res[AI_MODE_KEY] === 'notes') state.mode = res[AI_MODE_KEY];
+			fillCustomInputs();
 			// 队列里的 desc / tags 可能已被旧的 AI 缓存补充过：用最新缓存刷新一次展示
 			state.queue = state.queue.map(function (it) {
 				var cur = state.data[urlKey(it.url)];
@@ -545,10 +742,14 @@
 			} else {
 				var pending = computePending();
 				log('已读取队列：' + state.queue.length + ' 条书签，其中 ' + pending.length + ' 条缺简介或标签。');
-				loadProviders().then(function (j) {
-					var names = (state.providers || []).map(function (p) { return p.name + '(' + p.model + ')'; }).join(' / ');
-					log('笔记站可用免费模型：' + (names || '未返回'));
-				}).catch(function () {});
+				if (state.mode === 'custom') {
+					log('当前使用自定义 API：' + (customConfigured() ? trimStr(state.custom.model) + '（' + normalizeCustomBase(state.custom.base) + '）' : '尚未配置'));
+				} else {
+					loadProviders().then(function (j) {
+						var names = (state.providers || []).map(function (p) { return p.name + '(' + p.model + ')'; }).join(' / ');
+						log('笔记站可用免费模型：' + (names || '未返回'));
+					}).catch(function () {});
+				}
 			}
 		});
 	}

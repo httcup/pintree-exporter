@@ -8,7 +8,7 @@
 - 一键导出 `pintree.json`（固定文件名），或复制 JSON 到剪贴板
 - 自动记住上次勾选的文件夹、重命名和加锁设置
 - **直接更新到 GitHub**：底部按钮行（复制 JSON / 齿轮设置 / 更新 GitHub / 导出 pintree.json）里有「更新 GitHub」按钮；点齿轮填好 GitHub Token 与仓库后，可直接点它提交，导出时也可顺便自动提交（自动带 sha 覆盖已有文件），不用再手动下载再粘贴
-- **AI 整理（v1.1.0）**：弹窗右上角「AI 整理」→ 打开整理页，用你自己的笔记站（notes-4fi.pages.dev）站内免费 AI（智谱 GLM / 讯飞星火）批量给书签生成网站简介 `desc` 与标签 `tags`；只补缺（已有简介/标签不覆盖），结果本地缓存，导出时自动带上
+- **AI 整理（v1.1.1）**：弹窗右上角「AI 整理」→ 打开整理页，可选两种 AI 服务批量给书签生成网站简介 `desc` 与标签 `tags`：① 笔记站（notes-4fi.pages.dev）站内免费 AI（智谱 GLM / 讯飞星火）；② **自定义 API**（任何 OpenAI 兼容 `/chat/completions` 接口，如 DeepSeek、OpenAI、豆包、通义千问、Ollama 本地模型，填 Base URL / 模型 / API Key 即可）。只补缺（已有简介/标签不覆盖），结果本地缓存，导出时自动带上
 - **自动保留线上维护的内容**：导出时自动抓取线上 `json/pintree.json`，按网址合并后台填写的网站介绍（`desc`）与图标（`icon`），这样「后台维护」和「浏览器插件导出」两条更新路径互不覆盖（匹配时忽略 http/https、www. 前缀、末尾斜杠和 #hash 的差异）
 
 ## 安装
@@ -76,11 +76,15 @@
 
 - `https://xhxh.vip/*` 与 `https://raw.githubusercontent.com/*`：读取线上 `json/pintree.json` 里已有的 `desc` / `icon` 做合并（只读）；
 - `https://api.github.com/*`：仅在你配置了 Token 并点击上传/开启自动上传时，调用 GitHub Contents API 提交 `json/pintree.json`；
-- `https://notes-4fi.pages.dev/*`：仅在你点「AI 整理」时，调用笔记站的登录接口与免费 AI 接口生成书签简介/标签；如果改成其它笔记站地址，会按需申请该站点的访问权限。
+- `https://notes-4fi.pages.dev/*`：仅在你点「AI 整理」时，调用笔记站的登录接口与免费 AI 接口生成书签简介/标签；如果改成其它笔记站地址，会按需申请该站点的访问权限；
+- 自定义 API 的域名：在「AI 整理」页选择「自定义 API」并填写地址后，会按需申请该域名的访问权限；API Key 只保存在本机 `chrome.storage.local`。
 
 Token 保存在 `chrome.storage.local`（仅本机）；除此之外所有数据都只在本地处理。
 
 ## 更新说明
+
+### v1.1.1
+- AI 整理页新增「自定义 API（OpenAI 兼容）」：填写 Base URL（如 `https://api.deepseek.com/v1`）、模型名（如 `deepseek-chat`）和 API Key，即可用任意兼容 `/chat/completions` 的接口生成简介和标签；提供「保存并测试连接」，请求超时 2 分钟、限流自动等待重试；API Key 只存本机。
 
 ### v1.1.0
 - 新增「AI 整理」：用笔记站的站内免费 AI 批量给书签生成简介（`desc`）与标签（`tags`），只补缺、结果按网址缓存在本机；导出时自动合并，线上后台已有的简介/标签优先保留。

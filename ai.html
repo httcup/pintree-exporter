@@ -16,7 +16,7 @@
 				</div>
 				<div>
 					<h1>AI 整理书签</h1>
-					<p>用你笔记站的免费 AI，为书签生成网站简介（desc）与标签（tags）</p>
+					<p>用笔记站免费 AI 或自定义 API，为书签生成网站简介（desc）与标签（tags）</p>
 				</div>
 			</div>
 		</div>
@@ -25,28 +25,55 @@
 	<main class="ai-wrap ai-main">
 		<section class="card">
 			<div class="card-hd">
-				<span class="card-title">① 笔记站 AI 账号</span>
+				<span class="card-title">① AI 服务</span>
 				<span class="badge" id="authBadge">未登录</span>
 			</div>
-			<p class="hint">来自 <a href="https://notes-4fi.pages.dev" target="_blank" rel="noopener">notes-4fi.pages.dev</a> 的站内免费模型（智谱 GLM / 讯飞星火）。<b>主人账号或 VIP 账号不限次数</b>；未登录每天 20 次、普通账号 80 次，只适合小批量。</p>
-			<div class="grid">
-				<div class="field">
-					<label for="aiBase">笔记站地址</label>
-					<input type="text" id="aiBase" class="input" placeholder="https://notes-4fi.pages.dev" autocomplete="off" spellcheck="false">
+			<div class="seg" id="modeSeg" role="tablist" aria-label="AI 服务方式">
+				<button type="button" class="seg-btn on" data-mode="notes" role="tab">笔记站免费 AI</button>
+				<button type="button" class="seg-btn" data-mode="custom" role="tab">自定义 API（OpenAI 兼容）</button>
+			</div>
+			<div id="notesPane">
+				<p class="hint">来自 <a href="https://notes-4fi.pages.dev" target="_blank" rel="noopener">notes-4fi.pages.dev</a> 的站内免费模型（智谱 GLM / 讯飞星火）。<b>主人账号或 VIP 账号不限次数</b>；未登录每天 20 次、普通账号 80 次，只适合小批量。</p>
+				<div class="grid">
+					<div class="field">
+						<label for="aiBase">笔记站地址</label>
+						<input type="text" id="aiBase" class="input" placeholder="https://notes-4fi.pages.dev" autocomplete="off" spellcheck="false">
+					</div>
+					<div class="field">
+						<label for="aiName">账号（主人账号留空）</label>
+						<input type="text" id="aiName" class="input" placeholder="留空 = 主人账号" autocomplete="off" spellcheck="false">
+					</div>
+					<div class="field">
+						<label for="aiKey">口令</label>
+						<input type="password" id="aiKey" class="input" placeholder="笔记站的登录口令（不会保存在插件里）" autocomplete="off" spellcheck="false">
+					</div>
 				</div>
-				<div class="field">
-					<label for="aiName">账号（主人账号留空）</label>
-					<input type="text" id="aiName" class="input" placeholder="留空 = 主人账号" autocomplete="off" spellcheck="false">
-				</div>
-				<div class="field">
-					<label for="aiKey">口令</label>
-					<input type="password" id="aiKey" class="input" placeholder="笔记站的登录口令（不会保存在插件里）" autocomplete="off" spellcheck="false">
+				<div class="row-btns">
+					<button type="button" class="btn btn-primary" id="loginBtn">登录并验证</button>
+					<button type="button" class="btn" id="logoutBtn" hidden>退出登录</button>
+					<span class="status" id="authStatus"></span>
 				</div>
 			</div>
-			<div class="row-btns">
-				<button type="button" class="btn btn-primary" id="loginBtn">登录并验证</button>
-				<button type="button" class="btn" id="logoutBtn" hidden>退出登录</button>
-				<span class="status" id="authStatus"></span>
+			<div id="customPane" hidden>
+				<p class="hint">支持任何兼容 OpenAI <code>/chat/completions</code> 的接口：DeepSeek、OpenAI、豆包（火山方舟）、通义千问、Ollama / LM Studio 本地模型等。API 地址填到版本号即可（如 <code>https://api.deepseek.com/v1</code>），插件会自动拼接 <code>/chat/completions</code>；Key 只保存在本机浏览器。</p>
+				<div class="grid">
+					<div class="field">
+						<label for="custBase">API 地址（Base URL）</label>
+						<input type="text" id="custBase" class="input" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
+					</div>
+					<div class="field">
+						<label for="custModel">模型（model）</label>
+						<input type="text" id="custModel" class="input" placeholder="deepseek-chat" autocomplete="off" spellcheck="false">
+					</div>
+					<div class="field">
+						<label for="custKey">API Key</label>
+						<input type="password" id="custKey" class="input" placeholder="sk-…（本地模型可留空）" autocomplete="off" spellcheck="false">
+					</div>
+				</div>
+				<div class="row-btns">
+					<button type="button" class="btn btn-primary" id="customSaveBtn">保存并测试连接</button>
+					<span class="status" id="customStatus"></span>
+				</div>
 			</div>
 		</section>
 
