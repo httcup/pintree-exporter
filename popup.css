@@ -382,31 +382,53 @@ code {
 .status.err { color: #d92d20; }
 .ft-tip { margin-top: 2px; font-size: 10.5px; line-height: 1.55; color: var(--muted); }
 
-/* ---------- GitHub 直接更新 ---------- */
-.gh-panel { padding: 0; overflow: hidden; }
-.gh-panel summary { list-style: none; }
-.gh-panel summary::-webkit-details-marker { display: none; }
-.gh-sum {
+/* ---------- 底部按钮行（复制 / 齿轮 / 更新 GitHub / 导出） ---------- */
+.ft .actions { align-items: center; }
+.ft .actions .btn { height: 35px; padding: 0 11px; font-size: 12.5px; border-radius: 10px; gap: 4px; white-space: nowrap; }
+.ft .actions .btn-primary { flex: 1 1 auto; padding: 0 8px; min-width: 0; }
+.btn-gear { width: 35px !important; padding: 0 !important; flex: none; color: var(--muted); }
+.btn-gear:hover:not(:disabled) { color: var(--accent-ink); }
+.btn-gear svg { width: 16px; height: 16px; }
+.btn-gh { flex: none; color: var(--accent-ink); border-color: var(--accent); background: var(--accent-tint); font-weight: 600; }
+.btn-gh svg { width: 14px; height: 14px; }
+.btn-gh:hover:not(:disabled) { color: #fff; background: var(--accent); border-color: var(--accent); }
+.btn-gh.gh-off { color: var(--text-2); border-color: var(--border-strong); background: var(--bg); }
+.btn-gh.gh-off:hover:not(:disabled) { color: var(--accent-ink); background: var(--bg); border-color: var(--accent); }
+
+/* ---------- GitHub 设置弹窗 ---------- */
+.gh-mask {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	background: rgba(16, 24, 40, .42);
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 10px 12px;
-	cursor: pointer;
-	user-select: none;
+	justify-content: center;
+	padding: 16px;
 }
-.gh-sum:hover { background: var(--bg-soft); }
-.gh-sum-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
-.gh-sum-title svg { width: 14px; height: 14px; color: var(--muted); }
-.gh-state { font-size: 10.5px; color: var(--muted); padding: 1px 7px; border-radius: 999px; background: var(--bg-soft); border: 1px solid var(--border); }
-.gh-state.on { color: var(--accent-ink); background: var(--accent-tint); border-color: transparent; }
-.gh-body { padding: 0 12px 11px; display: flex; flex-direction: column; gap: 6px; }
+.gh-mask[hidden] { display: none; }
+.gh-modal {
+	width: 100%;
+	min-width: 0;
+	max-width: 100%;
+	max-height: 100%;
+	overflow: auto;
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	box-shadow: 0 18px 48px rgba(16, 24, 40, .28);
+	padding: 12px 14px 13px;
+}
+.gh-modal-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; font-weight: 700; color: var(--text); }
+.gh-x { width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.gh-x:hover { background: var(--bg-hover); color: var(--text); }
+.gh-body { display: flex; flex-direction: column; gap: 6px; }
 .gh-lbl { font-size: 11px; font-weight: 600; color: var(--text-2); margin-top: 2px; }
 .gh-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 8px; }
 .gh-grid > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.gh-check { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); cursor: pointer; margin-top: 3px; }
+.gh-check { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); cursor: pointer; margin-top: 4px; }
 .gh-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.gh-hint { margin: 2px 0 2px; font-size: 10.5px; line-height: 1.55; color: var(--muted); }
-.gh-btn { width: 100%; height: 32px; font-size: 12.5px; border-radius: 9px; flex: none; }
-.gh-status { margin-top: 0; min-height: 0; }
-.gh-status:empty { display: none; }
+.gh-hint { margin: 4px 0 2px; font-size: 10.5px; line-height: 1.55; color: var(--muted); }
+.gh-modal-ft { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.gh-modal-ft .btn { height: 32px; padding: 0 14px; font-size: 12.5px; border-radius: 9px; }
+.gh-modal-ft .btn-primary { flex: none; }

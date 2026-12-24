@@ -40,8 +40,11 @@
 	var ghPathInput = document.getElementById('ghPath');
 	var ghAutoInput = document.getElementById('ghAuto');
 	var ghPushBtn = document.getElementById('ghPushBtn');
-	var ghStatusEl = document.getElementById('ghStatus');
-	var ghStateEl = document.getElementById('ghState');
+	var ghSetBtn = document.getElementById('ghSetBtn');
+	var ghModal = document.getElementById('ghModal');
+	var ghCloseBtn = document.getElementById('ghCloseBtn');
+	var ghCancelBtn = document.getElementById('ghCancelBtn');
+	var ghSaveBtn = document.getElementById('ghSaveBtn');
 
 	/* ---------- 状态 ---------- */
 	var state = {
@@ -58,6 +61,7 @@
 		onlineState: 'idle', // idle | loading | ok | err
 		onlinePromise: null,
 		mergedDescs: 0,      // 本次导出从线上合并回来的 desc 条数
+		hasSelection: false, // 当前是否有勾选可导出的文件夹
 		gh: {                // GitHub 直接更新配置（存 chrome.storage.local）
 			token: '',
 			repo: 'httcup/httcup.github.io',
@@ -557,8 +561,10 @@
 		if (!roots.length) {
 			summaryEl.textContent = '请勾选要导出的书签文件夹';
 			summaryEl.className = 'summary';
+			state.hasSelection = false;
 			exportBtn.disabled = true;
 			copyBtn.disabled = true;
+			ghPushBtn.disabled = true;
 			rootPanel.classList.toggle('dim', true);
 			return;
 		}
@@ -587,8 +593,10 @@
 		summaryEl.className = 'summary ready';
 		summaryEl.textContent = '已选 ' + roots.length + ' 个文件夹 · ' + folders + ' 个分类 · ' + links + ' 条书签 · 约 ' + sizeText
 			+ (state.mergedDescs > 0 ? ' · 已合并线上介绍 ' + state.mergedDescs + ' 条' : '');
+		state.hasSelection = links > 0;
 		exportBtn.disabled = links === 0;
 		copyBtn.disabled = links === 0;
+		updateGhUi();
 	}
 
 	function setStatus(msg, isErr) {
@@ -822,13 +830,33 @@
 	}
 	function updateGhUi() {
 		var ok = ghConfigured();
-		ghStateEl.textContent = ok ? ('已配置' + (state.gh.auto ? ' · 自动上传' : '')) : '未配置';
-		ghStateEl.classList.toggle('on', ok);
-		ghPushBtn.disabled = !ok || state.ghBusy;
+		ghPushBtn.disabled = !state.hasSelection || state.ghBusy;
+		ghPushBtn.classList.toggle('gh-off', !ok);
+		ghPushBtn.title = ok
+			? ('直接更新到 GitHub（' + state.gh.repo + ' · ' + state.gh.branch + (state.gh.auto ? ' · 导出时自动上传' : '') + '）')
+			: '先点左侧齿轮填写 GitHub Token';
+		ghSetBtn.title = ok ? 'GitHub 设置（已配置）' : 'GitHub 设置';
 	}
 	function ghSetStatus(msg, isErr) {
-		ghStatusEl.textContent = msg || '';
-		ghStatusEl.className = 'status gh-status' + (isErr ? ' err' : '');
+		setStatus(msg, isErr);
+	}
+
+	function openGhModal() {
+		syncGhInputs();
+		ghModal.hidden = false;
+		if (!ghConfigured()) setTimeout(function () { try { ghTokenInput.focus(); } catch (e) {} }, 30);
+	}
+	function closeGhModal() {
+		ghModal.hidden = true;
+	}
+	function saveGhFromInputs() {
+		state.gh.token = trimStr(ghTokenInput.value);
+		state.gh.repo = trimStr(ghRepoInput.value) || 'httcup/httcup.github.io';
+		state.gh.branch = trimStr(ghBranchInput.value) || 'gh-pages';
+		state.gh.path = trimStr(ghPathInput.value) || 'json/pintree.json';
+		state.gh.auto = !!ghAutoInput.checked;
+		saveGh();
+		updateGhUi();
 	}
 
 	function ghHeaders(extra) {
@@ -933,28 +961,30 @@
 	}
 
 	/* ---------- GitHub 配置交互 ---------- */
+	ghSetBtn.addEventListener('click', openGhModal);
+	ghCloseBtn.addEventListener('click', closeGhModal);
+	ghCancelBtn.addEventListener('click', closeGhModal);
+	ghModal.addEventListener('click', function (e) { if (e.target === ghModal) closeGhModal(); });
+	document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !ghModal.hidden) closeGhModal(); });
+	ghSaveBtn.addEventListener('click', function () {
+		saveGhFromInputs();
+		closeGhModal();
+		if (ghConfigured()) setStatus('GitHub 设置已保存' + (state.gh.auto ? '，导出时会自动上传' : ''));
+	});
+	ghTokenInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); ghSaveBtn.click(); } });
+
 	ghPushBtn.addEventListener('click', function () {
-		if (!ghConfigured()) { ghSetStatus('请先填写 GitHub Token 和仓库信息', true); return; }
+		if (!ghConfigured()) {
+			openGhModal();
+			setStatus('请先填写 GitHub Token 并保存，之后就能一键更新到 GitHub', true);
+			return;
+		}
 		whenOnlineReady(function () {
 			var json = buildJSON();
-			if (!json) { setStatus('请先勾选要导出的文件夹', true); ghSetStatus('请先勾选要导出的文件夹', true); return; }
+			if (!json) { setStatus('请先勾选要导出的文件夹', true); return; }
 			pushToGithub(json);
 		});
 	});
-	function bindGhInput(input, key, isCheck) {
-		input.addEventListener(isCheck ? 'change' : 'input', function () {
-			var v = isCheck ? !!input.checked : input.value;
-			if (key === 'repo' || key === 'branch' || key === 'path') v = trimStr(v);
-			state.gh[key] = v;
-			saveGh();
-			updateGhUi();
-		});
-	}
-	bindGhInput(ghTokenInput, 'token', false);
-	bindGhInput(ghRepoInput, 'repo', false);
-	bindGhInput(ghBranchInput, 'branch', false);
-	bindGhInput(ghPathInput, 'path', false);
-	bindGhInput(ghAutoInput, 'auto', true);
 
 	/* ---------- 初始化 ---------- */
 	function init() {

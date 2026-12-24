@@ -48,43 +48,19 @@
 			<p class="root-hint" id="rootHint">同时勾选多个文件夹时，它们会被包在这个外层文件夹里；只勾选一个时，该文件夹本身就是顶层。</p>
 		</section>
 
-		<section class="panel gh-panel" id="ghPanel">
-			<details id="ghDetails">
-				<summary class="gh-sum">
-					<span class="gh-sum-title">
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4" /><path d="M7 9l5-5 5 5" /><path d="M4 20h16" /></svg>
-						直接更新到 GitHub
-					</span>
-					<span class="gh-state" id="ghState">未配置</span>
-				</summary>
-				<div class="gh-body">
-					<label class="gh-lbl" for="ghToken">GitHub Token（Fine-grained PAT，需 Contents 读写权限）</label>
-					<input type="password" id="ghToken" class="text-input" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
-					<div class="gh-grid">
-						<div>
-							<label class="gh-lbl" for="ghRepo">仓库（owner/repo）</label>
-							<input type="text" id="ghRepo" class="text-input" placeholder="httcup/httcup.github.io" autocomplete="off" spellcheck="false">
-						</div>
-						<div>
-							<label class="gh-lbl" for="ghBranch">分支</label>
-							<input type="text" id="ghBranch" class="text-input" placeholder="gh-pages" autocomplete="off" spellcheck="false">
-						</div>
-					</div>
-					<label class="gh-lbl" for="ghPath">文件路径</label>
-					<input type="text" id="ghPath" class="text-input" placeholder="json/pintree.json" autocomplete="off" spellcheck="false">
-					<label class="gh-check"><input type="checkbox" id="ghAuto" checked> 导出时自动上传到 GitHub（提交后自动重新部署）</label>
-					<p class="gh-hint">上传时会把当前勾选的文件夹（已合并线上 desc / icon）直接提交为一次 commit。Token 只保存在本机浏览器，创建方式：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens，仓库选 <code>httcup/httcup.github.io</code>，权限 <code>Contents</code> 设为 Read and write。</p>
-					<button type="button" class="btn btn-primary gh-btn" id="ghPushBtn" disabled>立即上传到 GitHub</button>
-					<div class="status gh-status" id="ghStatus" role="status" aria-live="polite"></div>
-				</div>
-			</details>
-		</section>
 	</main>
 
 	<footer class="ft">
 		<div class="summary" id="summary">正在读取书签…</div>
 		<div class="actions">
 			<button type="button" class="btn" id="copyBtn" disabled title="复制 JSON 到剪贴板，方便直接粘贴到 GitHub 在线编辑或后台导入">复制 JSON</button>
+			<button type="button" class="btn btn-gear" id="ghSetBtn" title="GitHub 设置" aria-label="GitHub 设置">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z" /></svg>
+			</button>
+			<button type="button" class="btn btn-gh" id="ghPushBtn" disabled title="直接更新到 GitHub">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4" /><path d="M7 9l5-5 5 5" /><path d="M4 20h16" /></svg>
+				更新 GitHub
+			</button>
 			<button type="button" class="btn btn-primary" id="exportBtn" disabled>
 				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 					<path d="M12 3v12" />
@@ -95,8 +71,40 @@
 			</button>
 		</div>
 		<div class="status" id="status" role="status" aria-live="polite"></div>
-		<div class="ft-tip">导出时自动抓取线上 <code>json/pintree.json</code>，按网址合并后台填写的网站介绍（<code>desc</code>）与图标（<code>icon</code>）。填好下方 GitHub 配置后可随导出直接提交更新。</div>
+		<div class="ft-tip">导出时自动抓取线上 <code>json/pintree.json</code>，按网址合并后台填写的网站介绍（<code>desc</code>）与图标（<code>icon</code>）。点齿轮填写 GitHub Token 后，可点「更新 GitHub」或导出时自动提交。</div>
 	</footer>
+
+	<!-- GitHub 设置弹窗 -->
+	<div class="gh-mask" id="ghModal" hidden>
+		<div class="gh-modal" role="dialog" aria-modal="true" aria-labelledby="ghModalTitle">
+			<div class="gh-modal-hd">
+				<span id="ghModalTitle">GitHub 设置</span>
+				<button type="button" class="gh-x" id="ghCloseBtn" aria-label="关闭">×</button>
+			</div>
+			<div class="gh-body">
+				<label class="gh-lbl" for="ghToken">GitHub Token（Fine-grained PAT，需 Contents 读写权限）</label>
+				<input type="password" id="ghToken" class="text-input" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+				<div class="gh-grid">
+					<div>
+						<label class="gh-lbl" for="ghRepo">仓库（owner/repo）</label>
+						<input type="text" id="ghRepo" class="text-input" placeholder="httcup/httcup.github.io" autocomplete="off" spellcheck="false">
+					</div>
+					<div>
+						<label class="gh-lbl" for="ghBranch">分支</label>
+						<input type="text" id="ghBranch" class="text-input" placeholder="gh-pages" autocomplete="off" spellcheck="false">
+					</div>
+				</div>
+				<label class="gh-lbl" for="ghPath">文件路径</label>
+				<input type="text" id="ghPath" class="text-input" placeholder="json/pintree.json" autocomplete="off" spellcheck="false">
+				<label class="gh-check"><input type="checkbox" id="ghAuto" checked> 点「导出 pintree.json」时顺便自动上传到 GitHub</label>
+				<p class="gh-hint">上传时会把当前勾选的文件夹（已合并线上 desc / icon）直接提交为一次 commit。Token 只保存在本机浏览器，创建方式：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens，仓库选 <code>httcup/httcup.github.io</code>，权限 <code>Contents</code> 设为 Read and write。</p>
+			</div>
+			<div class="gh-modal-ft">
+				<button type="button" class="btn" id="ghCancelBtn">取消</button>
+				<button type="button" class="btn btn-primary" id="ghSaveBtn">保存</button>
+			</div>
+		</div>
+	</div>
 
 	<script src="popup.js"></script>
 </body>
