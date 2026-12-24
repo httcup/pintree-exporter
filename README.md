@@ -8,6 +8,7 @@
 - 一键导出 `pintree.json`（固定文件名），或复制 JSON 到剪贴板
 - 自动记住上次勾选的文件夹、重命名和加锁设置
 - **直接更新到 GitHub**：底部按钮行（复制 JSON / 齿轮设置 / 更新 GitHub / 导出 pintree.json）里有「更新 GitHub」按钮；点齿轮填好 GitHub Token 与仓库后，可直接点它提交，导出时也可顺便自动提交（自动带 sha 覆盖已有文件），不用再手动下载再粘贴
+- **AI 整理（v1.1.0）**：弹窗右上角「AI 整理」→ 打开整理页，用你自己的笔记站（notes-4fi.pages.dev）站内免费 AI（智谱 GLM / 讯飞星火）批量给书签生成网站简介 `desc` 与标签 `tags`；只补缺（已有简介/标签不覆盖），结果本地缓存，导出时自动带上
 - **自动保留线上维护的内容**：导出时自动抓取线上 `json/pintree.json`，按网址合并后台填写的网站介绍（`desc`）与图标（`icon`），这样「后台维护」和「浏览器插件导出」两条更新路径互不覆盖（匹配时忽略 http/https、www. 前缀、末尾斜杠和 #hash 的差异）
 
 ## 安装
@@ -31,8 +32,9 @@
    - **Token**：在 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens 新建一个，Repository access 只选 `httcup/httcup.github.io`，Permissions → Repository permissions → **Contents 设为 Read and write**；把生成的 `github_pat_…` 粘进来（只保存在本机浏览器）；
    - 仓库、分支、路径默认已填好：`httcup/httcup.github.io` / `gh-pages` / `json/pintree.json`；
    - 勾选「导出时自动上传到 GitHub」后，点导出就会同时把合并好的 JSON 直接提交到仓库，GitHub Pages 自动重新部署；也可以随时点按钮行里的「更新 GitHub」单独提交。
-5. 点「导出 `pintree.json`」，文件固定以 **`pintree.json`** 命名保存到浏览器下载目录（已有同名文件会直接覆盖）。
-6. 如果没配 GitHub Token：把 `pintree.json` 覆盖到仓库的 `json/pintree.json` 并提交即可；或打开 [书签后台](https://xhxh.vip/admin/) 用「导入」粘贴（导入只替换编辑区，点「发布」后生效）。
+5. （可选）想让 AI 自动补简介和标签：勾选文件夹后点右上角「AI 整理」，在打开的页面里用笔记站账号登录（主人或 VIP 账号不限次数；匿名每天 20 次、普通账号 80 次），点「开始生成」即可，完成后再回弹窗导出；已有简介/标签不会覆盖，只补缺的。
+6. 点「导出 `pintree.json`」，文件固定以 **`pintree.json`** 命名保存到浏览器下载目录（已有同名文件会直接覆盖）。
+7. 如果没配 GitHub Token：把 `pintree.json` 覆盖到仓库的 `json/pintree.json` 并提交即可；或打开 [书签后台](https://xhxh.vip/admin/) 用「导入」粘贴（导入只替换编辑区，点「发布」后生效）。
 
 ## 导出格式
 
@@ -73,11 +75,17 @@
 扩展申请了以下站点权限，均只用于对应功能：
 
 - `https://xhxh.vip/*` 与 `https://raw.githubusercontent.com/*`：读取线上 `json/pintree.json` 里已有的 `desc` / `icon` 做合并（只读）；
-- `https://api.github.com/*`：仅在你配置了 Token 并点击上传/开启自动上传时，调用 GitHub Contents API 提交 `json/pintree.json`。
+- `https://api.github.com/*`：仅在你配置了 Token 并点击上传/开启自动上传时，调用 GitHub Contents API 提交 `json/pintree.json`；
+- `https://notes-4fi.pages.dev/*`：仅在你点「AI 整理」时，调用笔记站的登录接口与免费 AI 接口生成书签简介/标签；如果改成其它笔记站地址，会按需申请该站点的访问权限。
 
 Token 保存在 `chrome.storage.local`（仅本机）；除此之外所有数据都只在本地处理。
 
 ## 更新说明
+
+### v1.1.0
+- 新增「AI 整理」：用笔记站的站内免费 AI 批量给书签生成简介（`desc`）与标签（`tags`），只补缺、结果按网址缓存在本机；导出时自动合并，线上后台已有的简介/标签优先保留。
+- 导出 JSON 新增 `tags` 字段；同时保留线上 `tags`。
+- 新增 AI 整理页面 `ai.html`（登录笔记站、队列统计、并发批量生成、进度/日志、随时停止与续跑）。
 
 ### v1.0.4
 - 布局调整：移除原先单独占一行的「直接更新到 GitHub」折叠面板，把「更新 GitHub」按钮放进底部按钮行（复制 JSON / ⚙ 齿轮设置 / 更新 GitHub / 导出 pintree.json）；GitHub Token、仓库、分支、路径与自动上传开关收进齿轮打开的「GitHub 设置」弹窗。

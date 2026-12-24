@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+	<meta charset="UTF-8">
+	<title>AI 整理书签</title>
+	<link rel="stylesheet" href="ai.css">
+</head>
+
+<body>
+	<header class="ai-hd">
+		<div class="ai-wrap ai-hd-in">
+			<div class="ai-brand">
+				<div class="ai-logo" aria-hidden="true">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/></svg>
+				</div>
+				<div>
+					<h1>AI 整理书签</h1>
+					<p>用你笔记站的免费 AI，为书签生成网站简介（desc）与标签（tags）</p>
+				</div>
+			</div>
+		</div>
+	</header>
+
+	<main class="ai-wrap ai-main">
+		<section class="card">
+			<div class="card-hd">
+				<span class="card-title">① 笔记站 AI 账号</span>
+				<span class="badge" id="authBadge">未登录</span>
+			</div>
+			<p class="hint">来自 <a href="https://notes-4fi.pages.dev" target="_blank" rel="noopener">notes-4fi.pages.dev</a> 的站内免费模型（智谱 GLM / 讯飞星火）。<b>主人账号或 VIP 账号不限次数</b>；未登录每天 20 次、普通账号 80 次，只适合小批量。</p>
+			<div class="grid">
+				<div class="field">
+					<label for="aiBase">笔记站地址</label>
+					<input type="text" id="aiBase" class="input" placeholder="https://notes-4fi.pages.dev" autocomplete="off" spellcheck="false">
+				</div>
+				<div class="field">
+					<label for="aiName">账号（主人账号留空）</label>
+					<input type="text" id="aiName" class="input" placeholder="留空 = 主人账号" autocomplete="off" spellcheck="false">
+				</div>
+				<div class="field">
+					<label for="aiKey">口令</label>
+					<input type="password" id="aiKey" class="input" placeholder="笔记站的登录口令（不会保存在插件里）" autocomplete="off" spellcheck="false">
+				</div>
+			</div>
+			<div class="row-btns">
+				<button type="button" class="btn btn-primary" id="loginBtn">登录并验证</button>
+				<button type="button" class="btn" id="logoutBtn" hidden>退出登录</button>
+				<span class="status" id="authStatus"></span>
+			</div>
+		</section>
+
+		<section class="card">
+			<div class="card-hd">
+				<span class="card-title">② 待整理队列（来自插件当前勾选）</span>
+				<span class="badge" id="queueBadge">读取中…</span>
+			</div>
+			<div class="stats">
+				<div class="stat"><b id="stTotal">0</b><span>书签网址</span></div>
+				<div class="stat"><b id="stDesc">0</b><span>已有简介</span></div>
+				<div class="stat"><b id="stTags">0</b><span>已有标签</span></div>
+				<div class="stat accent"><b id="stTodo">0</b><span>待生成</span></div>
+			</div>
+			<p class="hint">只补缺：线上后台已填的简介 / 标签不会覆盖；AI 结果按网址缓存在本机浏览器，下次导出自动带上。</p>
+			<div class="row-btns">
+				<button type="button" class="btn btn-primary" id="startBtn" disabled>开始生成</button>
+				<button type="button" class="btn" id="stopBtn" disabled>停止</button>
+				<button type="button" class="btn" id="reloadBtn">重新读取队列</button>
+				<span class="status" id="runStatus" role="status" aria-live="polite"></span>
+			</div>
+			<div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+			<div class="progress-text" id="progressText">等待开始</div>
+			<div class="log" id="log" aria-live="polite"></div>
+		</section>
+
+		<p class="foot-note">生成完成后，回到工具栏点「书签导出」→「导出 pintree.json」，导出的每条书签就会带上 <code>desc</code> 与 <code>tags</code>。标签可在后台编辑，前台搜索也能按标签找到书签。</p>
+	</main>
+
+	<script src="ai.js"></script>
+</body>
+
+</html>

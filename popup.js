@@ -40,6 +40,7 @@
 	var ghPathInput = document.getElementById('ghPath');
 	var ghAutoInput = document.getElementById('ghAuto');
 	var ghPushBtn = document.getElementById('ghPushBtn');
+	var aiBtn = document.getElementById('aiBtn');
 	var ghSetBtn = document.getElementById('ghSetBtn');
 	var ghModal = document.getElementById('ghModal');
 	var ghCloseBtn = document.getElementById('ghCloseBtn');
@@ -60,7 +61,9 @@
 		onlineMeta: {},      // 线上数据索引：规范化网址 -> { desc, icon }
 		onlineState: 'idle', // idle | loading | ok | err
 		onlinePromise: null,
-		mergedDescs: 0,      // 本次导出从线上合并回来的 desc 条数
+		mergedDescs: 0,      // 本次导出合并的简介条数（线上 + AI）
+		mergedTags: 0,       // 本次导出合并的标签条数
+		aiData: {},          // AI 生成结果缓存：规范化网址 -> { desc, tags, at }
 		hasSelection: false, // 当前是否有勾选可导出的文件夹
 		gh: {                // GitHub 直接更新配置（存 chrome.storage.local）
 			token: '',
@@ -72,6 +75,8 @@
 		ghBusy: false
 	};
 	var GH_KEY = 'pintreeExporterGh';
+	var AI_KEY = 'pintreeAiData';
+	var AI_QUEUE_KEY = 'pintreeAiQueue';
 	var saveTimer = null;
 
 	/* ---------- 工具 ---------- */
@@ -240,16 +245,30 @@
 				var d = n.desc != null ? n.desc : n.description;
 				d = d == null ? '' : String(d).replace(/\s+/g, ' ').trim();
 				var ic = n.icon == null ? '' : String(n.icon).trim();
-				if (!d && !ic) return;
+				var tg = [];
+				if (Array.isArray(n.tags)) {
+					tg = n.tags.map(function (t) { return String(t == null ? '' : t).trim(); }).filter(Boolean).slice(0, 8);
+				}
+				if (!d && !ic && !tg.length) return;
 				urlKeys(n.url).forEach(function (k) {
 					var cur = map[k];
-					if (!cur) cur = map[k] = { desc: '', icon: '' };
+					if (!cur) cur = map[k] = { desc: '', icon: '', tags: [] };
 					if (!cur.desc && d) cur.desc = d;
 					if (!cur.icon && ic) cur.icon = ic;
+					if (!cur.tags.length && tg.length) cur.tags = tg.slice();
 				});
 			});
 		})(data);
 		return map;
+	}
+
+	function aiKeyOf(raw) {
+		var keys = urlKeys(raw);
+		return keys.length ? keys[0] : trimStr(raw);
+	}
+	function lookupAi(url) {
+		var map = state.aiData || {};
+		return map[aiKeyOf(url)] || map[trimStr(url)] || null;
 	}
 
 	function lookupOnline(url) {
@@ -343,10 +362,12 @@
 			if (c.url) {
 				var link = { type: 'link', title: c.title || c.url, url: c.url };
 				var meta = lookupOnline(c.url);
-				if (meta) {
-					if (meta.desc) { link.desc = meta.desc; state.mergedDescs += 1; }
-					if (meta.icon) link.icon = meta.icon;
-				}
+				var ai = lookupAi(c.url);
+				var desc = (meta && meta.desc) || (ai && ai.desc) || '';
+				if (desc) { link.desc = desc; state.mergedDescs += 1; }
+				if (meta && meta.icon) link.icon = meta.icon;
+				var tags = (meta && meta.tags && meta.tags.length) ? meta.tags : ((ai && ai.tags && ai.tags.length) ? ai.tags : []);
+				if (tags.length) { link.tags = tags.slice(0, 8); state.mergedTags += 1; }
 				return link;
 			}
 			return folderToNode(c);
@@ -358,6 +379,7 @@
 		var roots = rootSelections();
 		if (!roots.length) return null;
 		state.mergedDescs = 0;
+		state.mergedTags = 0;
 		if (roots.length === 1) return [folderToNode(roots[0])];
 		var name = trimStr(state.rootName) || DEFAULT_ROOT_NAME;
 		return [{
@@ -565,6 +587,7 @@
 			exportBtn.disabled = true;
 			copyBtn.disabled = true;
 			ghPushBtn.disabled = true;
+			aiBtn.disabled = true;
 			rootPanel.classList.toggle('dim', true);
 			return;
 		}
@@ -592,10 +615,12 @@
 
 		summaryEl.className = 'summary ready';
 		summaryEl.textContent = '已选 ' + roots.length + ' 个文件夹 · ' + folders + ' 个分类 · ' + links + ' 条书签 · 约 ' + sizeText
-			+ (state.mergedDescs > 0 ? ' · 已合并线上介绍 ' + state.mergedDescs + ' 条' : '');
+			+ (state.mergedDescs > 0 ? ' · 已合并简介 ' + state.mergedDescs + ' 条' : '')
+			+ (state.mergedTags > 0 ? ' · 标签 ' + state.mergedTags + ' 条' : '');
 		state.hasSelection = links > 0;
 		exportBtn.disabled = links === 0;
 		copyBtn.disabled = links === 0;
+		aiBtn.disabled = links === 0;
 		updateGhUi();
 	}
 
@@ -960,6 +985,60 @@
 		});
 	}
 
+	/* ---------- AI 整理（交给 ai.html，用笔记站免费 AI 生成简介+标签） ---------- */
+	function buildAiQueue() {
+		var data = buildData();
+		if (!data) return [];
+		var out = [];
+		(function walk(nodes) {
+			(nodes || []).forEach(function (n) {
+				if (!n) return;
+				if (n.type === 'link' || (n.url && !n.children)) {
+					if (n.url) out.push({
+						title: n.title || n.url,
+						url: n.url,
+						desc: n.desc || '',
+						tags: Array.isArray(n.tags) ? n.tags.slice() : []
+					});
+				} else {
+					walk(n.children);
+				}
+			});
+		})(data);
+		// 去重（同一网址只整理一次，导出时按网址回填所有重复项）
+		var seen = {}, uniq = [];
+		out.forEach(function (it) {
+			var k = aiKeyOf(it.url);
+			if (!k || seen[k]) return;
+			seen[k] = 1;
+			uniq.push(it);
+		});
+		return uniq;
+	}
+
+	aiBtn.addEventListener('click', function () {
+		var queue = buildAiQueue();
+		if (!queue.length) { setStatus('请先勾选要导出的书签文件夹', true); return; }
+		var withDesc = queue.filter(function (x) { return x.desc; }).length;
+		var withTags = queue.filter(function (x) { return x.tags && x.tags.length; }).length;
+		if (withDesc === queue.length && withTags === queue.length) {
+			setStatus('已选书签都已有简介和标签，无需再调用 AI', false);
+			return;
+		}
+		try {
+			chrome.storage.local.set({ [AI_QUEUE_KEY]: { createdAt: Date.now(), items: queue } }, function () {
+				if (chrome.runtime && chrome.runtime.lastError) {
+					setStatus('保存 AI 队列失败：' + chrome.runtime.lastError.message, true);
+					return;
+				}
+				setStatus('待整理 ' + (queue.length - Math.min(withDesc, withTags)) + ' 条，正在打开 AI 整理页面…');
+				chrome.tabs.create({ url: chrome.runtime.getURL('ai.html') });
+			});
+		} catch (e) {
+			setStatus('打不开 AI 页面：' + (e && e.message ? e.message : e), true);
+		}
+	});
+
 	/* ---------- GitHub 配置交互 ---------- */
 	ghSetBtn.addEventListener('click', openGhModal);
 	ghCloseBtn.addEventListener('click', closeGhModal);
@@ -1003,9 +1082,10 @@
 				if (isFolder(c)) state.expanded[c.id] = true;
 			});
 			try {
-				chrome.storage.local.get([STORE_KEY, GH_KEY], function (res) {
+				chrome.storage.local.get([STORE_KEY, GH_KEY, AI_KEY], function (res) {
 					if (res && res[STORE_KEY]) restore(res[STORE_KEY]);
 					if (res && res[GH_KEY]) restoreGh(res[GH_KEY]);
+					if (res && res[AI_KEY] && typeof res[AI_KEY] === 'object') state.aiData = res[AI_KEY];
 					rootNameInput.value = state.rootName;
 					syncGhInputs();
 					updateGhUi();
